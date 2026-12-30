@@ -1,0 +1,24 @@
+# What dot manages.
+#   [config.NAME]  files in this folder, linked into place
+#   [tool.NAME]    programs to install
+
+[config.nvim]
+description = "Neovim settings"
+links = { "nvim" = "{config}/nvim" }
+requires = ["nvim", "ripgrep"]
+
+[tool.nvim]
+description = "Neovim"
+repo = "neovim/neovim"
+asset = "nvim-{os}-{arch}.tar.gz"
+os = { macos = "macos" }
+bin = ["bin/nvim"]
+man = ["share/man/man1/*.1"]
+
+[tool.ripgrep]
+description = "fast grep (rg)"
+repo = "BurntSushi/ripgrep"
+asset = "ripgrep-*-{arch}-{os}.tar.gz"
+os = { linux = "unknown-linux-musl", macos = "apple-darwin" }
+arch = { arm64 = "aarch64" }
+bin = ["rg"]
