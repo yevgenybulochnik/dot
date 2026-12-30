@@ -1,0 +1,12 @@
+# A clean machine for trying dot: docker compose run --rm ubuntu
+services:
+  ubuntu:
+    build:
+      dockerfile_inline: |
+        FROM ubuntu:26.04
+        RUN apt-get update && apt-get install -y ca-certificates curl git sudo
+        RUN echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu
+        USER ubuntu
+        WORKDIR /home/ubuntu
+    volumes:
+      - .:/home/ubuntu/dot:ro
