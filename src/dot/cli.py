@@ -55,7 +55,7 @@ def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
 
 def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
     catalog = open_catalog(paths)
-    width = max(map(len, [*catalog.tools, *catalog.configs]))
+    width = max(map(len, [*catalog.tools, *catalog.configs]), default=0)
     sections = [
         ("Configs", [(c.name, c.description, short_destinations(c, paths)) for c in catalog.configs.values()]),
         ("Tools", [(t.name, t.description, t.method) for t in catalog.tools.values()]),
@@ -79,15 +79,26 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     for name, status in statuses.items():
         config = catalog.configs[name]
         rows.append([name, status.label, short_destinations(config, paths), ""])
-    print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
+    if rows:
+        print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
     linked = sum(status.label.startswith("✓") for status in statuses.values())
     say(paint(f"\n{plural(len(rows), 'config')}, {linked} linked", DIM))
     return 0
 
 
+def check_configs(names: list[str], catalog: Catalog) -> None:
+    if unknown := [name for name in names if name not in catalog.configs]:
+        tools = [name for name in unknown if name in catalog.tools]
+        hint = f"{', '.join(tools)} is a tool" if len(tools) == len(unknown) == 1 else "dot list shows them"
+        raise DotError(f"no such config: {', '.join(unknown)} ({hint})")
+
+
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
     catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
     names = list(catalog.configs) if args.all else list(dict.fromkeys(args.names))
+    if not names:
+        raise DotError("name the configs to link (dot list shows them), or pass --all")
+    check_configs(names, catalog)
     for name in names:
         link_config(catalog.configs[name], catalog, state, paths)
         say(f"linked {name}")
@@ -98,7 +109,14 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
 
 def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
     state, profile = load_state(paths), load_profile(paths)
-    names = list(dict.fromkeys(args.names))
+    names = []
+    for name in dict.fromkeys(args.names):
+        if name in state.configs:
+            names.append(name)
+        else:
+            say(f"{name}: not linked by dot, so dot leaves it alone")
+    if not names:
+        return 0
     say(paint("Unlink", BOLD))
     for name in names:
         say(f"  {name}")
