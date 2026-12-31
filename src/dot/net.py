@@ -58,6 +58,7 @@ def _open(url: str, *, method: str = "GET", token: str | None = None, follow: bo
         raise DotError(f"can't reach {host}: {e}") from None
 
 
+@functools.cache
 def github_token() -> str | None:
     """Optional: GitHub allows more API requests with one."""
     for var in ("GH_TOKEN", "GITHUB_TOKEN"):

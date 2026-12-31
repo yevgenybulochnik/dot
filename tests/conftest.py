@@ -21,6 +21,7 @@ def home(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(net, "GITHUB_API", "http://127.0.0.1:9")
     monkeypatch.setattr(system, "OS", "linux")
     monkeypatch.setattr(system, "ARCH", "x86_64")
+    net.github_token.cache_clear()
     return home
 
 
