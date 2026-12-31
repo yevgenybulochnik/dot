@@ -39,10 +39,14 @@ class FakeGitHub:
         self.latest: dict[str, str] = {}
         self.digests = True
         self.corrupt = False  # serve files that don't match their checksum
+        self.moved = False  # redirect API requests, as GitHub does for a renamed repo
+        self.fail: int | None = None  # answer the API with this code
+        self.requests: list[tuple[str, str | None]] = []  # (path, Authorization)
         github = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                github.requests.append((self.path, self.headers.get("Authorization")))
                 code, headers, body = github.answer(unquote(self.path))
                 self.send_response(code)
                 for name, value in {**headers, "Content-Length": str(len(body))}.items():
@@ -66,8 +70,12 @@ class FakeGitHub:
 
     def answer(self, path: str) -> tuple[int, dict[str, str], bytes]:
         parts = path.strip("/").split("/")
-        if parts[0] == "api":
+        if parts[0] == "api" and self.moved:
+            return 301, {"Location": path.replace("/api/", "/moved/")}, b""
+        if parts[0] in ("api", "moved"):
             repo, tag = "/".join(parts[2:4]), "/".join(parts[6:])
+            if self.fail:
+                return self.fail, {}, b"{}"
             if (repo, tag) not in self.releases:
                 return 404, {}, b"{}"
             assets = [

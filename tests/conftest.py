@@ -68,6 +68,7 @@ def github(monkeypatch):
     github = FakeGitHub()
     monkeypatch.setattr(net, "GITHUB", github.url)
     monkeypatch.setattr(net, "GITHUB_API", f"{github.url}/api")
+    monkeypatch.setenv("GH_TOKEN", "secret")
     yield github
     github.server.shutdown()
     github.server.server_close()

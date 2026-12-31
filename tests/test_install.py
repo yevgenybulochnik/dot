@@ -57,6 +57,23 @@ def test_nothing_happens_without_a_yes(ready, home):
     assert not (home / ".local/share/dot").exists()
 
 
+def test_the_token_only_goes_to_the_api(ready, github):
+    ready("install", "demo", "--yes")
+    assert {path.split("/")[1]: auth for path, auth in github.requests} == {
+        "me": None,
+        "api": "Bearer secret",
+        "get": None,
+        "storage": None,
+    }
+
+
+def test_the_token_does_not_follow_a_redirect(ready, home, github):
+    github.moved = True
+    ready("install", "demo", "--yes")
+    assert run(home) == "demo 1.1"
+    assert [auth for path, auth in github.requests if path.startswith(("/api", "/moved"))] == ["Bearer secret", None]
+
+
 def test_versions_and_outdated(ready, home, github):
     assert "hasn't installed any tools" in ready("outdated")
     ready("install", "demo@v1.0", "--yes")  # v1.0 and 1.0 are the same version
@@ -151,3 +168,9 @@ def test_offline(ready, home, github):
     out = row(ready, "demo", "--refresh")
     assert "↑ upgrade" in out and "check failed: can't reach 127.0.0.1" in out
     assert "couldn't check demo" in ready("outdated", "--refresh")
+
+
+@pytest.mark.parametrize(("code", "message"), [(403, "request limit"), (401, "refused your token"), (500, "500")])
+def test_github_errors(ready, github, code, message):
+    github.fail = code
+    assert message in ready("install", "demo", "--yes", code=1)
