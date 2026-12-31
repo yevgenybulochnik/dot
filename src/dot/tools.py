@@ -195,6 +195,8 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
         apply_links(links, record.links, backups, paths)
     finally:  # what did get installed and linked is remembered, even if the rest failed
         save_state(state, paths)
+    if plan.action == "install" and (problem := releases.problem_running(tool, paths)):
+        warn(f"{tool.name} is installed but doesn't run: {problem}")
 
 
 def uninstall(name: str, state: State, paths: Paths) -> None:

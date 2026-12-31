@@ -22,7 +22,7 @@ from dot.errors import DotError
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import State, load_profile, load_state, locked, save_profile
-from dot.tools import ToolPlan, carry_out, detect_all, plan_installs, tool_status, uninstall
+from dot.tools import INSTALLABLE, ToolPlan, carry_out, detect_all, plan_installs, tool_status, uninstall
 from dot.versions import latest_versions
 
 
@@ -232,6 +232,8 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
                 say(f"  {paint('failed', RED)}: {e}")
         profile.tools += [name for name in requested if name in state.tools and name not in failed]
         save_profile(profile, paths)
+        for line in after_install(changes, failed, catalog, state, paths):
+            say(line)
     skipped = [plan.tool.name for plan in plans if plan.action == "skip" and plan.asked and not args.all]
     if failed or skipped:
         say(paint(f"Not installed: {', '.join(failed + skipped)}", RED))
@@ -259,6 +261,37 @@ def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
     show_moves([path for plan in plans for path in plan.moves], "uninstall", paths)
 
 
+def after_install(
+    changes: list[ToolPlan], failed: list[str], catalog: Catalog, state: State, paths: Paths
+) -> list[str]:
+    done = [plan.tool for plan in changes if plan.tool.name not in failed]
+    if not done:
+        return []
+    lines = []
+    if str(paths.bin) not in os.environ.get("PATH", "").split(os.pathsep):
+        lines.append(f"{paths.tilde(paths.bin)} isn't on PATH, so add it to find these commands.")
+    zshrc, folder = paths.home / ".zshrc", paths.zsh_completions
+    has_completions = any("zsh" in tool.completions for tool in done)
+    if has_completions and zshrc.is_file() and folder.name not in zshrc.read_text(errors="replace"):
+        lines.append(f"zsh completions are in {paths.tilde(folder)}: add that to fpath in .zshrc, before compinit.")
+    unlinked = [t.name for t in done if t.name in catalog.configs and t.name not in state.configs]
+    unlinked = [
+        n for n in unlinked if not config_status(catalog.configs[n], catalog, state, paths).label.startswith("✓")
+    ]
+    if unlinked:
+        lines.append(f"Not linked yet: dot link {' '.join(unlinked)}")
+    return lines
+
+
+def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
+    try:
+        catalog = open_catalog(paths)
+    except DotError:  # it's only a hint: uninstalling works without a catalog
+        return []
+    linked = [config for name, config in catalog.configs.items() if name in state.configs]
+    return [config.name for config in linked if tool in catalog.needed_tools(config)]
+
+
 def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         state, profile = load_state(paths), load_profile(paths)
@@ -274,6 +307,8 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
         for name in names:
             tool = state.tools[name]
             say(f"  {name} {tool.version}")
+            if users := linked_configs_that_need(name, state, paths):
+                say(f"    still needed by {plural(len(users), 'linked config')}: {', '.join(users)}")
             for record in tool.links:
                 if record.backup:
                     say(paint(f"    puts back {paths.tilde(record.path)}", DIM))
@@ -325,7 +360,9 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
         save_profile(profile, paths)
     for name in done:
         if needs := missing_tools(catalog.configs[name], catalog, paths):
-            say(f"{name} needs tools that aren't installed: {', '.join(needs)}")
+            can = [need for need in needs if catalog.tools[need].method in INSTALLABLE]
+            hint = f" (dot install {' '.join(can)})" if can else ""
+            say(f"{name} needs tools that aren't installed: {', '.join(needs)}{hint}")
     if failed:
         say(paint(f"Not linked: {', '.join(failed)}", RED))
     return 1 if failed else 0

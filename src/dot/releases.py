@@ -230,3 +230,10 @@ def all_links(tool: Tool, paths: Paths) -> list[Link]:
         elif isinstance(source, str):
             warn(f"{tool.name} has no {shell} completions: {source} isn't in the release")
     return links
+
+
+def problem_running(tool: Tool, paths: Paths) -> str | None:
+    """Run the new program once, so a missing library shows up now and not later."""
+    command = _own_command(tool, folder_of(tool.name, paths) / "current", tool.version_command)
+    worked, _, error = system.try_run(command, timeout=30)
+    return None if worked else error.splitlines()[0]
