@@ -43,6 +43,8 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
     method, record = METHODS[tool.method], state.tools.get(tool.name)
     if not record:
         return method.find(tool, paths)
+    if problem := _changed_method(tool, record):
+        return Installed("broken", record.version, problem)
     version = method.installed(tool, record, paths)
     if not version:
         return Installed("broken", record.version, f"files are missing: dot install {tool.name} repairs it")
@@ -55,6 +57,15 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
     elif links and Path(exe) != links[0].path:
         note = f"{paths.tilde(exe)} comes before it on PATH"
     return Installed("dot", version, note)
+
+
+def _changed_method(tool: Tool, record: ToolRecord) -> str:
+    """Why dot.toml no longer describes what dot installed, if that's so."""
+    now = METHODS[tool.method].record(tool, record.version)
+    if (now.method, now.package) == (record.method, record.package):
+        return ""
+    was = f"{record.method} {record.package}".strip()
+    return f"dot installed it as {was}, and dot.toml has changed: dot uninstall {tool.name}, then install it again"
 
 
 def detect_all(tools: list[Tool], state: State, paths: Paths) -> dict[str, Installed]:
@@ -143,6 +154,8 @@ def _plan(
     plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State, paths: Paths
 ) -> None:
     tool, method, record = plan.tool, METHODS[plan.tool.method], state.tools.get(plan.tool.name)
+    if record and (problem := _changed_method(tool, record)):
+        raise DotError(problem)
     if installed.source == "system" or not method.installs:
         if installed.source == "missing":
             plan.action, plan.note = "skip", f"not installed, and dot can't install {tool.method} tools yet"

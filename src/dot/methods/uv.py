@@ -65,10 +65,12 @@ class UvTool(Method):
         return f"uv tool uninstall {record.package}"
 
     def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
-        try:
-            run(["uv", "tool", "uninstall", record.package], timeout=60)
-        finally:
-            self.refresh()
+        self.refresh()
+        if record.package in self._versions():
+            try:
+                run(["uv", "tool", "uninstall", record.package], timeout=60)
+            finally:
+                self.refresh()
 
     def _versions(self) -> dict[str, str]:
         with self._lock:
