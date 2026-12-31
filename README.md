@@ -2,14 +2,12 @@
 
 Install the tools my dotfiles use and link their configs, per user, with no sudo.
 
-> [!NOTE]
-> Every command works. Still to come: a terminal interface.
-
 ## Use
 
 ```bash
 uv tool install git+https://github.com/yevgenybulochnik/dot
 dot init ~/dotfiles    # the folder with your dot.toml: only needed once
+dot                    # opens the interface
 dot status             # what's linked and installed, and what isn't
 dot link nvim agents   # or --all
 dot install nvim fzf   # or --all, or fzf@0.60.0 for a given version
@@ -26,6 +24,26 @@ dot uninstall nvim
 - **Nothing is lost:** a file that's in the way is moved to `~/.local/state/dot/backups`, and `dot unlink` or `dot uninstall` puts it back.
 - **Editing** a linked file changes it in your dotfiles, so there's nothing to run afterwards.
 - **`"folder/*"`** links each item in a folder on its own. Run `dot link` again after adding or removing one; `dot status` shows `! changed` until you do.
+
+### Interface
+
+`dot` on its own opens a list of your tools, with a second tab for configs. Every change shows its plan first: `enter` goes ahead and `escape` goes back.
+
+| Key | What it does |
+| --- | --- |
+| `tab`, or `h` and `l` | Switch between tools and configs |
+| `j` `k` `g` `G` `ctrl+d` `ctrl+u` | Move, as in vim. The arrow keys and the mouse work too |
+| `space` | Select. Without a selection, keys act on the current row |
+| `i` | Install, upgrade or repair a tool, or link a config |
+| `x` | Uninstall a tool, or unlink a config |
+| `n` | Install the tools a config needs |
+| `b` / `H` | Roll back / hold, or let go of a hold |
+| `U` | Select everything with an upgrade |
+| `u` / `m` | Show only upgrades / only what's missing |
+| `s` / `r` | Sync / check for new versions now |
+| `?` / `q` | List all keys / quit |
+
+While it's installing, `escape` stops after the current tool.
 
 ### Tools
 
