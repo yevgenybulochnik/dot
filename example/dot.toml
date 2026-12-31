@@ -16,8 +16,8 @@
 #   pin              stay on this version
 #
 # github-release:    repo = "owner/name", and asset = the file to download, where * matches
-#                    anything and {os} and {arch} come from the os and arch tables
-#                    (default: linux or darwin, x86_64 or arm64)
+#                    anything, like the version, and {os} and {arch} come from the os and
+#                    arch tables (default: linux or darwin, x86_64 or arm64)
 #   man, completions what else to link: paths in the release, or for completions
 #                    { cmd = "..." } to make them with the tool itself
 #   skills           agent skills it comes with, for git tools too: folders with a SKILL.md, or

@@ -188,6 +188,9 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         raise DotError(f"{where} needs at least one bin")
     if "repo" in entry and not re.fullmatch(r"[\w.-]+/[\w.-]+", entry["repo"]):
         raise DotError(f'{where}: repo must be "owner/name", as on GitHub')
+    if unknown := [p for p in re.findall(r"\{[^{}]*\}", entry.get("asset", "")) if p not in ("{os}", "{arch}")]:
+        only = "only {os} and {arch} (* matches anything else, like the version)"
+        raise DotError(f"{where}: asset can't use {', '.join(unknown)}, {only}")
     for key in ("os", "arch"):
         if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
             raise DotError(f"{where}: {key} must map names to text in quotes")
