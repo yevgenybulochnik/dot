@@ -147,7 +147,9 @@ def cmd_versions(args: argparse.Namespace, paths: Paths) -> int:
     found = history(session.catalog.tools[args.name], session, refresh=args.refresh)
     if found.error:
         warn(f"this is the list from before: {found.error}")
-    print_table(["VERSION", "RELEASED", "STATUS"], [[r.version, r.date, r.status, ""] for r in found.releases], 2)
+    print_table(
+        ["VERSION", "RELEASED", "STATUS"], [[r.version, r.date or "-", r.status, ""] for r in found.releases], 2
+    )
     checked = f"{plural(len(found.releases), 'version')}, checked {since(time.time() - found.checked)}"
     say(paint(f"\n{checked}. To install one: dot install {args.name}@VERSION", DIM))
     return 0

@@ -3,9 +3,11 @@
 import re
 import shutil
 import threading
+from contextlib import suppress
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 from dot import net
 from dot.catalog import Tool
@@ -29,6 +31,15 @@ class UvTool(Method):
 
     def fetch_latest(self, tool: Tool) -> str:
         return net.pypi_latest(_name(tool.package))
+
+    def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
+        found = []
+        for version, files in net.pypi_releases(_name(tool.package)).items():
+            days = [file["upload_time"][:10] for file in files if not file["yanked"]]
+            with suppress(InvalidVersion):  # from before PyPI checked them
+                if days and not Version(version).is_prerelease:
+                    found.append((min(days), Version(version), version))
+        return [(version, day) for day, _, version in sorted(found, reverse=True)]
 
     def notes_url(self, tool: Tool, tag: str | None) -> str:
         return f"https://pypi.org/project/{_name(tool.package)}/#history"

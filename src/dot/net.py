@@ -101,7 +101,8 @@ def release_assets(repo: str, tag: str) -> list[dict] | None:
 
 def release_tags(repo: str) -> list[tuple[str, str]]:
     """The tags of its last 100 releases, newest first, and the day each came out. Pre-releases are left out."""
-    found = _ask_github(f"/repos/{repo}/releases?per_page=100") or []
+    if not (found := _ask_github(f"/repos/{repo}/releases?per_page=100")):
+        raise DotError(f"{repo} has no releases on GitHub")
     return [(r["tag_name"], (r["published_at"] or "")[:10]) for r in found if not r["draft"] and not r["prerelease"]]
 
 
@@ -120,8 +121,17 @@ def _ask_github(path: str):
 
 
 def pypi_latest(package: str) -> str:
+    return _pypi(package)["info"]["version"]
+
+
+def pypi_releases(package: str) -> dict[str, list[dict]]:
+    """Every version there has been, in no order, and its files."""
+    return _pypi(package)["releases"]
+
+
+def _pypi(package: str) -> dict:
     try:
-        return _get_json(f"{PYPI}/pypi/{package}/json")["info"]["version"]
+        return _get_json(f"{PYPI}/pypi/{package}/json")
     except HttpError as e:
         if e.code == 404:
             raise DotError(f"PyPI has no package {package}") from None

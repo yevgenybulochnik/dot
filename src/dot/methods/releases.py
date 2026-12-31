@@ -124,6 +124,9 @@ class Download(Release):
     def fetch_latest(self, tool: Tool) -> str:
         return net.go_releases()[0]["version"].removeprefix("go")
 
+    def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
+        return [(release["version"], "") for release in net.go_releases(every_version=True) if release["stable"]]
+
     def version_of(self, tool: Tool, tag: str) -> str:
         return tag.removeprefix("go")
 

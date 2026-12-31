@@ -40,6 +40,11 @@ class Git(Method):
             return found.split()[0]
         raise DotError(f"{_url(tool)} has no commits")
 
+    def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
+        if not tool.repo:
+            raise DotError(f"{tool.name} follows {tool.url}, which has no versions to choose from")
+        return net.release_tags(tool.repo)
+
     def version_of(self, tool: Tool, tag: str) -> str:
         return version_of(tool, tag) if tool.repo else tag[:SHORT]
 

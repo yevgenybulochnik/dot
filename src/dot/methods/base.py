@@ -8,6 +8,7 @@ from pathlib import Path
 
 from dot import system
 from dot.catalog import Tool
+from dot.errors import DotError
 from dot.links import Link
 from dot.paths import Paths
 from dot.state import ToolRecord
@@ -59,8 +60,8 @@ class Method:
         return tag
 
     def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
-        """The tag of every release, newest first, and the day it came out."""
-        raise NotImplementedError
+        """The tag of every release, newest first, and the day it came out, if that's known."""
+        raise DotError(f"{tool.name} comes from your package manager, so dot can't choose its version")
 
     def listed_version(self, tool: Tool, tag: str) -> str | None:
         """The version in a tag, or None if it isn't one to choose, like a "stable" that keeps moving."""
