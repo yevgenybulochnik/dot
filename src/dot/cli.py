@@ -144,7 +144,9 @@ def cmd_outdated(args: argparse.Namespace, paths: Paths) -> int:
 def cmd_versions(args: argparse.Namespace, paths: Paths) -> int:
     session = open_session(paths)
     check_tools([args.name], session.catalog)
-    found = history(session.catalog.tools[args.name], session)
+    found = history(session.catalog.tools[args.name], session, refresh=args.refresh)
+    if found.error:
+        warn(f"this is the list from before: {found.error}")
     print_table(["VERSION", "RELEASED", "STATUS"], [[r.version, r.date, r.status, ""] for r in found.releases], 2)
     checked = f"{plural(len(found.releases), 'version')}, checked {since(time.time() - found.checked)}"
     say(paint(f"\n{checked}. To install one: dot install {args.name}@VERSION", DIM))
@@ -276,6 +278,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--offline", action="store_true", help="only use versions found earlier")
     p = add("versions", cmd_versions, "list the versions a tool has had, to install one with dot install TOOL@VERSION")
     p.add_argument("name", metavar="TOOL")
+    p.add_argument("--refresh", action="store_true", help="get the list again now")
     p = add("link", cmd_link, "link configs into place, moving aside what's there")
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")

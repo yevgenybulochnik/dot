@@ -61,6 +61,10 @@ class Paths:
     def latest_cache(self) -> Path:
         return self.cache / "latest.json"
 
+    @property
+    def versions_cache(self) -> Path:
+        return self.cache / "versions.json"
+
     def expand(self, text: str) -> Path:
         """An absolute path from one written with ~, {config} or {data}."""
         for start, folder in (("~", self.home), ("{config}", self.config), ("{data}", self.data)):
