@@ -87,7 +87,7 @@ def tui(paths):
 
 
 @pytest.mark.parametrize("size", [(110, 34), (44, 20)])
-def test_install_upgrade_and_roll_back(ready, tui, home, github, capsys, size):
+def test_install_upgrade_roll_back_and_uninstall(ready, tui, home, github, paths, capsys, size):
     async def steps(s: Screen) -> None:
         assert "- | 1.1 | ✗ missing" in s.rows()["demo"] and "not installed" in s.detail
         assert "install  demo 1.1" in await s.review("i")
@@ -112,9 +112,15 @@ def test_install_upgrade_and_roll_back(ready, tui, home, github, capsys, size):
         await s.press("H")
         assert "Can upgrade again: demo" in s.messages and "↑ upgrade" in s.rows()["demo"]
 
+        assert "deletes ~/.local/share/dot/demo" in await s.review("x")
+        await s.go()
+        await s.back()
+        assert "✗ missing" in s.rows()["demo"]
+
     capsys.readouterr()
     tui(steps, size)
     assert capsys.readouterr() == ("", "")  # all of it went to the interface
+    assert load_state(paths).tools == {} and load_profile(paths).tools == []
 
 
 def test_going_back_changes_nothing(ready, tui, paths, home):
@@ -157,8 +163,9 @@ def test_what_dot_did_not_install(dot, tui, home, github):
 
     async def steps(s: Screen) -> None:
         assert "system" in s.rows()["sh"] and "nope-dev" in s.rows()["nope"]
+        await s.press("x")
         await s.press("H")
-        assert "not installed by dot: sh" in s.messages
+        assert "dot didn't install sh" in s.messages and "not installed by dot: sh" in s.messages
         await s.press("j")
         assert "sudo apt install nope-dev" in await s.review("i")
 
