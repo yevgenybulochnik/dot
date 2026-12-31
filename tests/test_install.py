@@ -162,6 +162,7 @@ def test_requires_and_methods_dot_cannot_install_yet(ready, home, github):
     out = ready("install", "app", "--yes")
     assert run(home, "app") == "app 2" and run(home) == "demo 1.1"
     assert "dot can't install system tools yet" in out
+    assert "Not linked yet: dot link app" in out
     assert "Not installed: zzz" in ready("install", "zzz", code=1)
     ready("uninstall", "app", "demo", "--yes")
     ready("install", "app", "--no-deps", "--yes")
@@ -219,6 +220,12 @@ def test_two_names_for_one_program_and_a_shared_name(dot, home, github):
     assert run(home, "bun") == run(home, "bunx") == "bun 1"
 
 
+def test_a_program_that_does_not_run_is_reported(dot, home, github):
+    github.release("me/demo", "v1", {"demo": program("missing libfoo", code=1)})
+    dot.toml('[tool.demo]\nrepo = "me/demo"\nasset = "demo"\n')
+    assert "is installed but doesn't run" in dot("install", "demo", "--yes")
+
+
 def test_offline(ready, home, github):
     ready("install", "demo@1.0", "--yes")
     assert "? unknown" in row(ready, "demo", "--offline")
@@ -249,3 +256,10 @@ def test_leftovers_of_a_killed_run_are_removed(ready, home, paths):
     leftover.mkdir(parents=True)
     ready("install", "demo", "--yes")
     assert not leftover.exists()
+
+
+def test_config_needs_and_uninstall_mention_each_other(ready, home):
+    ready.toml(DEMO + '[config.c]\nlinks = { ".zshrc" = "~/.c" }\nrequires = ["demo"]\n')
+    assert "c needs tools that aren't installed: demo (dot install demo)" in ready("link", "c")
+    ready("install", "demo", "--yes")
+    assert "still needed by 1 linked config: c" in ready("uninstall", "demo", "--yes")
