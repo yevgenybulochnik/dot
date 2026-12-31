@@ -1,4 +1,4 @@
-"""Tools that aren't GitHub releases: uv tools, git checkouts and Go."""
+"""Tools that aren't GitHub releases: uv tools, git checkouts, system packages and Go."""
 
 import os
 import subprocess
@@ -7,6 +7,7 @@ import pytest
 from fake_github import program, tar
 
 from dot import system
+from dot.methods import packages
 
 UV = """#!/bin/sh
 # Stands in for uv: a file per tool in ~/uv-tools, holding its version.
@@ -191,7 +192,29 @@ def test_folder_dot_has_no_record_of_is_never_deleted(dot, home, repo, paths):
     assert (folder / "file").read_text() == "two"
 
 
-# --- Go ---------------------------------------------------------------------------
+# --- system packages and Go -------------------------------------------------------
+
+
+def test_system_packages_are_only_suggested(dot, home, monkeypatch):
+    monkeypatch.setattr(
+        packages.shutil, "which", lambda name: f"/bin/{name}" if name in ("apt", "brew", "sh") else None
+    )
+    dot.toml(
+        '[tool.zsh]\nmethod = "system"\napt = "zsh"\nbrew = "zsh"\n'
+        '[tool.cc]\nmethod = "system"\napt = "build-essential"\nmacos = "xcode-select --install"\n'
+        '[tool.sh]\nmethod = "system"\n[tool.odd]\nmethod = "system"\n'
+        '[tool.lib]\nmethod = "system"\nlib = "nope"\nonly = "linux"\napt = "libnope1"\n'
+        '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["zsh"]\n'
+    )
+    assert "✗ missing  sudo apt install zsh" in dot("status")
+    commands = "run:\n  sudo apt install zsh build-essential libnope1\n  install odd with your package manager\n"
+    assert commands in dot("install", "--all")
+    assert "Not installed: zsh" in dot("install", "zsh", code=1)
+    assert "from your package manager" in dot("install", "zsh@5", code=1)
+    assert "run:\n  sudo apt install zsh\n" in dot("link", "zsh")
+    monkeypatch.setattr(system, "OS", "macos")
+    assert "run:\n  brew install zsh\n  xcode-select --install\n  install odd" in dot("install", "--all")
+    assert "not needed on macos" in dot("status")
 
 
 def test_go(dot, home, github):

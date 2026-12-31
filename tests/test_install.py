@@ -156,13 +156,13 @@ def test_uninstall_works_without_the_catalog(ready, home):
     assert not os.path.lexists(home / ".local/bin/demo")
 
 
-def test_requires_and_methods_dot_cannot_install_yet(ready, home, github):
+def test_requires_and_system_packages(ready, home, github):
     github.release("me/app", "app-2", {"app.gz": gzip.compress(program("app 2"))})
     app = '[tool.app]\nrepo = "me/app"\nasset = "app.gz"\ntag_prefix = "app-"\nrequires = ["demo", "zzz"]\n'
     ready.toml(DEMO + app + '[tool.zzz]\nmethod = "system"\n[config.app]\nlinks = { ".zshrc" = "~/.apprc" }\n')
     out = ready("install", "app", "--yes")
     assert run(home, "app") == "app 2" and run(home) == "demo 1.1"
-    assert "dot can't install system tools yet" in out
+    assert "skip     zzz       not installed" in out and "run:\n  install zzz with your package manager" in out
     assert "Not linked yet: dot link app" in out
     assert "Not installed: zzz" in ready("install", "zzz", code=1)
     ready("uninstall", "app", "demo", "--yes")
@@ -261,6 +261,6 @@ def test_leftovers_of_a_killed_run_are_removed(ready, home, paths):
 
 def test_config_needs_and_uninstall_mention_each_other(ready, home):
     ready.toml(DEMO + '[config.c]\nlinks = { ".zshrc" = "~/.c" }\nrequires = ["demo"]\n')
-    assert "c needs tools that aren't installed: demo (dot install demo)" in ready("link", "c")
+    assert "c needs tools that aren't installed: demo\nTo install them: dot install demo\n" in ready("link", "c")
     ready("install", "demo", "--yes")
     assert "still needed by 1 linked config: c" in ready("uninstall", "demo", "--yes")
