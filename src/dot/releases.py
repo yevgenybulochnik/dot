@@ -7,11 +7,16 @@ Every link outside goes through `current`, so changing version is one atomic ste
 """
 
 import fnmatch
+import gzip
+import lzma
 import os
 import re
 import shutil
+import stat
 import tarfile
 import tempfile
+import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,6 +29,11 @@ from dot.paths import Paths
 from dot.versions import tags_for
 
 KEEP = 2  # versions on disk: the one in use and the one before
+TAR = (".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz")
+NOT_BUILDS = (
+    *(".sha256", ".sha256sum", ".sha512", ".sig", ".asc", ".pem", ".sbom", ".json", ".jsonl", ".txt", ".md"),
+    *(".deb", ".rpm", ".apk", ".msi", ".exe", ".dmg", ".pkg", ".appimage", ".zsync"),
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +43,16 @@ class Asset:
     name: str
     url: str
     size: int | None
+
+
+def kind_of(name: str) -> str | None:
+    """tar, zip, gz (one compressed file), raw (the program itself), or None for something dot can't install."""
+    name = name.lower()
+    if name.endswith(TAR):
+        return "tar"
+    if name.endswith(NOT_BUILDS):
+        return None
+    return next((kind for kind in ("zip", "gz") if name.endswith("." + kind)), "raw")
 
 
 def find_asset(tool: Tool, version: str, tag: str | None = None) -> Asset:
@@ -50,7 +70,11 @@ def _choose(tool: Tool, version: str, assets: list[dict]) -> Asset:
     if not os_name or not arch_name:
         raise DotError(f"dot doesn't know its files for {system.OS} {system.ARCH}")
     pattern = tool.asset.replace("{os}", os_name).replace("{arch}", arch_name)
-    found = [a for a in assets if fnmatch.fnmatchcase(a["name"], pattern)]
+    found = [a for a in assets if fnmatch.fnmatchcase(a["name"], pattern) and kind_of(a["name"])]
+    if len(found) != 1:
+        names = ", ".join(a["name"] for a in found or assets) or "none"
+        what = f"{len(found)} files match" if found else "no file matches"
+        raise DotError(f"{what} {pattern} in {tool.repo} {version}, so change its asset in dot.toml (files: {names})")
     asset = found[0]
     return Asset(asset["name"], asset["browser_download_url"], asset.get("size"))
 
@@ -77,7 +101,9 @@ def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
         size = f" ({asset.size / 1e6:.1f} MB)" if asset.size else ""
         say(f"  downloading {asset.name}{size}")
         net.download(asset.url, tmp / "download")
-        files = _unpack(tmp / "download", tmp / "files")
+        files = _unpack(tmp / "download", tmp / "files", asset.name, tool)
+        for file in tool.bins.values():
+            (files / file).chmod(stat.S_IMODE((files / file).stat().st_mode) | 0o755)
         if (folder / version).exists():
             (folder / version).rename(tmp / "old")
         files.rename(folder / version)
@@ -88,12 +114,35 @@ def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
         shutil.rmtree(folder / old)
 
 
-def _unpack(archive: Path, to: Path) -> Path:
+def _unpack(archive: Path, to: Path, asset_name: str, tool: Tool) -> Path:
     """Unpack and return the folder that holds the tool's files: archives often have one folder at the top."""
-    with tarfile.open(archive) as tar:
-        tar.extractall(to, filter="data")
-    top = list(to.iterdir())
-    return top[0] if len(top) == 1 and top[0].is_dir() else to
+    to.mkdir()
+    kind, commands = kind_of(asset_name), list(tool.bins.values())
+    try:
+        if kind == "tar":
+            with tarfile.open(archive) as tar:
+                tar.extractall(to, filter="data")
+        elif kind == "zip":
+            with zipfile.ZipFile(archive) as z:
+                for info in z.infolist():
+                    file, mode = z.extract(info, to), (info.external_attr >> 16) & 0o777
+                    if mode and not info.is_dir():
+                        os.chmod(file, mode)
+        else:
+            (to / commands[0]).parent.mkdir(parents=True, exist_ok=True)
+            with (gzip.open if kind == "gz" else open)(archive, "rb") as source, open(to / commands[0], "wb") as out:
+                shutil.copyfileobj(source, out)
+    except (tarfile.TarError, zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, NotImplementedError) as e:
+        raise DotError(f"can't unpack {asset_name}: {e}") from None
+    top = [item for item in to.iterdir() if item.is_dir() and not item.is_symlink()]
+    for folder in [to, *(top if len(list(to.iterdir())) == 1 else [])]:
+        if all((folder / file).is_file() for file in commands):
+            return folder
+    root = top[0] if len(top) == 1 else to
+    missing = [file for file in commands if not (root / file).is_file()]
+    runnable = [str(f.relative_to(root)) for f in sorted(root.rglob("*")) if f.is_file() and os.access(f, os.X_OK)]
+    hint = f" (programs in it: {', '.join(runnable[:8])})" if runnable else ""
+    raise DotError(f"{asset_name} has no {', '.join(missing)}, so change its bin in dot.toml{hint}")
 
 
 def use_version(name: str, version: str, paths: Paths) -> None:
