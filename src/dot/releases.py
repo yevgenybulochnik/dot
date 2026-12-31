@@ -8,6 +8,7 @@ Every link outside goes through `current`, so changing version is one atomic ste
 
 import fnmatch
 import os
+import re
 import shutil
 import tarfile
 import tempfile
@@ -20,6 +21,9 @@ from dot.errors import DotError
 from dot.links import Link
 from dot.output import say
 from dot.paths import Paths
+from dot.versions import tags_for
+
+KEEP = 2  # versions on disk: the one in use and the one before
 
 
 @dataclass(frozen=True)
@@ -31,12 +35,13 @@ class Asset:
     size: int | None
 
 
-def find_asset(tool: Tool, version: str, tag: str) -> Asset:
-    """The file to download for this machine, from the release with this tag."""
-    assets = net.release_assets(tool.repo, tag)
-    if assets is None:
-        raise DotError(f"{tool.repo} has no release {version}")
-    return _choose(tool, version, assets)
+def find_asset(tool: Tool, version: str, tag: str | None = None) -> Asset:
+    """The file to download for this machine, from the release with this tag or version."""
+    for candidate in [tag] if tag else tags_for(tool, version):
+        assets = net.release_assets(tool.repo, candidate)
+        if assets is not None:
+            return _choose(tool, version, assets)
+    raise DotError(f"{tool.repo} has no release {version}")
 
 
 def _choose(tool: Tool, version: str, assets: list[dict]) -> Asset:
@@ -57,8 +62,14 @@ def folder_of(name: str, paths: Paths) -> Path:
     return paths.tools / name
 
 
+def check_version(version: str) -> None:
+    if not re.fullmatch(r"\w[\w.+-]*", version):
+        raise DotError(f'"{version}" can\'t be used as a version (if its tags have a prefix, set tag_prefix)')
+
+
 def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
     """Download and unpack a release in a temporary folder, then switch to it."""
+    check_version(version)
     folder = folder_of(tool.name, paths)
     folder.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix=".new-", dir=folder))
@@ -67,10 +78,14 @@ def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
         say(f"  downloading {asset.name}{size}")
         net.download(asset.url, tmp / "download")
         files = _unpack(tmp / "download", tmp / "files")
+        if (folder / version).exists():
+            (folder / version).rename(tmp / "old")
         files.rename(folder / version)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     use_version(tool.name, version, paths)
+    for old in other_versions(tool.name, paths)[KEEP - 1 :]:
+        shutil.rmtree(folder / old)
 
 
 def _unpack(archive: Path, to: Path) -> Path:
@@ -87,6 +102,17 @@ def use_version(name: str, version: str, paths: Paths) -> None:
     link.unlink(missing_ok=True)
     os.symlink(version, link)
     os.replace(link, folder / "current")
+    os.utime(folder / version)  # other_versions sorts by when each was last used
+
+
+def other_versions(name: str, paths: Paths) -> list[str]:
+    """Versions on disk that aren't in use, the most recently used first."""
+    folder = folder_of(name, paths)
+    current = os.readlink(folder / "current") if (folder / "current").is_symlink() else None
+    versions = [
+        v for v in folder.iterdir() if v.is_dir() and not v.is_symlink() and v.name[0] != "." and v.name != current
+    ]
+    return [v.name for v in sorted(versions, key=lambda v: v.stat().st_mtime, reverse=True)]
 
 
 def bin_links(tool: Tool, paths: Paths) -> list[Link]:

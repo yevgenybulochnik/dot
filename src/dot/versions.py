@@ -23,6 +23,11 @@ def version_of(tool: Tool, tag: str) -> str:
     return tag[1:] if re.match(r"v\d", tag) else tag
 
 
+def tags_for(tool: Tool, version: str) -> list[str]:
+    """The tags a version may have, the most likely first."""
+    return [tool.tag_prefix + version] if tool.tag_prefix else [f"v{version}", version]
+
+
 def compare(installed: str, latest: str) -> str:
     """same, upgrade, or differs when they can't be put in order (like "nightly")."""
     if installed == latest:

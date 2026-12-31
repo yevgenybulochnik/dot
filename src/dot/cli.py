@@ -168,14 +168,18 @@ def new_backups(paths: Paths) -> Path:
 def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
-        names = list(catalog.tools) if args.all else list(dict.fromkeys(args.names))
-        if not names:
+        requested: dict[str, str | None] = dict.fromkeys(catalog.tools) if args.all else {}
+        for text in args.names:
+            name, _, version = text.partition("@")
+            requested[name] = version or None
+        if not requested:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
-        check_tools(names, catalog)
+        check_tools(requested, catalog)
+        names = list(requested)
         installed = detect_all([catalog.tools[name] for name in names], state, paths)
-        unknown = [name for name in names if installed[name].source != "dot"]
+        unknown = [name for name in names if installed[name].source != "dot" and not requested.get(name)]
         latest = latest_versions([catalog.tools[name] for name in unknown])
-        plans = plan_installs(names, catalog, latest, state, paths)
+        plans = plan_installs(requested, names, catalog, latest, state, paths)
         show_installs(plans, paths)
         changes = [plan for plan in plans if plan.action == "install"]
         if changes and not confirm("Go ahead?", args.yes):
@@ -187,7 +191,7 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
             say(paint(f"installing {plan.tool.name} {plan.version}", BOLD))
             carry_out(plan, state, backups, paths)
             say(f"  {paint('done', GREEN)}")
-        profile.tools += [name for name in names if name in state.tools]
+        profile.tools += [name for name in requested if name in state.tools]
         save_profile(profile, paths)
     return 0
 
@@ -196,7 +200,8 @@ def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
     say(paint("Plan", BOLD))
     labels = {}
     for plan in plans:
-        labels[plan.tool.name] = f"{plan.tool.name} {plan.version}" if plan.action == "install" else plan.tool.name
+        version = f"{plan.old_version} -> {plan.version}" if plan.old_version else plan.version
+        labels[plan.tool.name] = f"{plan.tool.name} {version}" if plan.action == "install" else plan.tool.name
     width = max(map(len, labels.values()))
     for plan in plans:
         note = plan.note
@@ -350,7 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before moving files aside")
     p = add("install", cmd_install, "install tools")
-    p.add_argument("names", nargs="*", metavar="TOOL")
+    p.add_argument("names", nargs="*", metavar="TOOL", help="TOOL for the latest version, or TOOL@VERSION")
     p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")

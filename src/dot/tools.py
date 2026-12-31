@@ -15,7 +15,7 @@ from dot.links import Link, apply_links, is_dots, occupied, points_to, remove_li
 from dot.output import say
 from dot.paths import Paths
 from dot.state import State, ToolRecord, save_state
-from dot.versions import Latest, compare
+from dot.versions import Latest, compare, version_of
 
 
 def is_installed(tool: Tool, paths: Paths) -> bool:
@@ -91,21 +91,25 @@ class ToolPlan:
     tool: Tool
     action: str = "keep"  # or install
     version: str | None = None
+    old_version: str | None = None  # the version dot replaces
     asset: releases.Asset | None = None
     note: str = ""
     moves: list[Path] = field(default_factory=list)
 
 
 def plan_installs(
+    requested: dict[str, str | None],
     names: list[str],
     catalog: Catalog,
     latest: dict[str, Latest],
     state: State,
     paths: Paths,
 ) -> list[ToolPlan]:
+    """A plan for each tool in names. requested has the version of those that were asked for with one."""
+
     def make(name: str) -> ToolPlan:
         plan = ToolPlan(catalog.tools[name])
-        _plan(plan, latest.get(name, Latest()), state)
+        _plan(plan, requested.get(name), latest.get(name, Latest()), state)
         return plan
 
     with ThreadPoolExecutor(8) as pool:
@@ -125,22 +129,28 @@ def _in_the_way(link: Link, record: ToolRecord | None) -> bool:
     return occupied(link.path) and not ours
 
 
-def _plan(plan: ToolPlan, latest: Latest, state: State) -> None:
+def _plan(plan: ToolPlan, version: str | None, latest: Latest, state: State) -> None:
     tool = plan.tool
     if tool.method != "github-release":
         raise DotError(f"dot can't install {tool.method} tools yet")
     record = state.tools.get(tool.name)
-    if record:
+    target = version_of(tool, version) if version else None
+    if record and not version:
         plan.version, plan.note = record.version, f"{record.version} is already installed"
         return
-    plan.asset = releases.find_asset(tool, latest.version, latest.tag)
-    plan.action, plan.version = "install", latest.version
+    tag = None
+    if not target:
+        target, tag = latest.version, latest.tag
+    releases.check_version(target)
+    plan.asset = releases.find_asset(tool, target, tag)
+    plan.action, plan.version, plan.old_version = "install", target, record.version if record else None
 
 
 def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None:
     tool = plan.tool
     releases.install(tool, plan.version, plan.asset, paths)
-    record = state.tools[tool.name] = ToolRecord(tool.method, plan.version)
+    record = state.tools.setdefault(tool.name, ToolRecord(tool.method, plan.version))
+    record.version = plan.version
     apply_links(releases.bin_links(tool, paths), record.links, backups, paths)
     save_state(state, paths)
 
