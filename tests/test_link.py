@@ -12,7 +12,27 @@ def test_link_and_unlink(dot, home, paths):
     assert (home / ".zshrc").readlink() == dot.folder / ".zshrc"
     assert "✓ linked" in state_of(dot, "zsh")
     assert 'configs = ["zsh"]' in paths.profile.read_text()
-    dot("link", "zsh")
+    assert "already linked" in dot("link", "zsh")
     dot("unlink", "zsh", "--yes")
     assert not links_module.occupied(home / ".zshrc")
     assert "configs = []" in paths.profile.read_text()
+
+
+def test_what_was_there_is_moved_aside_and_put_back(dot, home):
+    (home / ".zshrc").write_text("mine\n")
+    assert "~/.zshrc will be moved aside" in dot("status")
+    assert "pass --yes" in dot("link", "zsh", code=1)  # no terminal to ask on
+    assert (home / ".zshrc").read_text() == "mine\n"
+    assert "~/.zshrc (a file)" in dot("link", "zsh", "--yes")
+    assert (home / ".zshrc").is_symlink()
+    dot("unlink", "zsh", "--yes")
+    assert not (home / ".zshrc").is_symlink()
+    assert (home / ".zshrc").read_text() == "mine\n"
+
+
+def test_saying_no_changes_nothing(dot, home, monkeypatch):
+    (home / ".zshrc").write_text("mine\n")
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    assert "Nothing changed" in dot("link", "zsh")
+    assert not (home / ".zshrc").is_symlink()
