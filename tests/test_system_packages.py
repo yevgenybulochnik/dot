@@ -2,6 +2,8 @@
 
 import shutil
 import signal
+import subprocess
+import sys
 
 import pytest
 from fake_github import NVM
@@ -112,3 +114,11 @@ def test_ctrl_c_is_for_the_program(home):
         pytest.fail("it stopped dot too")
     finally:
         signal.signal(signal.SIGINT, before)
+
+
+def test_a_script_piped_to_bash_is_not_input_for_apt():
+    dot = "from dot.system import run_here; run_here(['cat'])"
+    result = subprocess.run(
+        [sys.executable, "-c", dot], input=b"the rest of bootstrap.sh", capture_output=True, check=False
+    )
+    assert (result.stdout, result.returncode) == (b"", 0)
