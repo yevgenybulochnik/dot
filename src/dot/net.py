@@ -113,6 +113,11 @@ def pypi_latest(package: str) -> str:
         raise
 
 
+def go_releases(every_version: bool = False) -> list[dict]:
+    """Go's releases, newest first: the supported ones, or every version there has been."""
+    return _get_json(f"{GO}/dl/?mode=json{'&include=all' if every_version else ''}")
+
+
 def download(url: str, to: Path, sha256: str | None, size: int | None) -> None:
     digest, received = hashlib.sha256(), 0
     try:

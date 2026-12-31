@@ -64,6 +64,7 @@ class Tool:
     pin: str | None  # stay on this version
     man: tuple[str, ...]  # patterns for the man pages in the release
     completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
+    source: str  # download: the site dot gets it from
     package: str  # uv-tool: its name on PyPI
     url: str  # git: the repository to clone, following its main branch; or repo, for its release tags
     setup: str  # git: a bash command run in the checkout after cloning it
@@ -171,10 +172,12 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         raise DotError(f"{where} needs a url or a repo (one of them)")
     if method == "git" and entry.get("url") and entry.get("pin"):
         raise DotError(f"{where} follows a url, so it can't have a pin (use repo to follow release tags)")
+    if method == "download" and entry.get("source") != "go":
+        raise DotError(f'{where} needs a source dot knows: source = "go"')
     bins = _bins(where, entry.get("bin", [] if method == "git" or "lib" in entry else [name]))
     if method == "github-release" and (missing := [key for key in ("repo", "asset") if key not in entry]):
         raise DotError(f"{where} needs {' and '.join(missing)} to install it from GitHub releases")
-    if method in ("github-release", "uv-tool") and not bins:
+    if method in ("github-release", "download", "uv-tool") and not bins:
         raise DotError(f"{where} needs at least one bin")
     if "repo" in entry and not re.fullmatch(r"[\w.-]+/[\w.-]+", entry["repo"]):
         raise DotError(f'{where}: repo must be "owner/name", as on GitHub')
@@ -221,6 +224,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         pin=entry.get("pin"),
         man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
         completions=entry.get("completions", {}),
+        source=entry.get("source", ""),
         package=entry.get("package", name),
         url=entry.get("url", ""),
         setup=entry.get("setup", ""),

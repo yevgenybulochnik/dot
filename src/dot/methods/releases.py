@@ -98,6 +98,33 @@ class GitHubRelease(Release):
         return _github_asset(tool, version, tag)
 
 
+class Download(Release):
+    """Projects that publish releases on their own site. Go is the only one dot knows (source = "go")."""
+
+    def source(self, tool: Tool) -> str:
+        return tool.source
+
+    def fetch_latest(self, tool: Tool) -> str:
+        return net.go_releases()[0]["version"].removeprefix("go")
+
+    def version_of(self, tool: Tool, tag: str) -> str:
+        return tag.removeprefix("go")
+
+    def find_asset(self, tool: Tool, version: str, tag: str | None) -> Asset:
+        os_name = {"linux": "linux", "macos": "darwin"}.get(system.OS)
+        arch_name = {"x86_64": "amd64", "arm64": "arm64"}.get(system.ARCH)
+        for every_version in (False, True):  # the short list first: the full one is big
+            for release in net.go_releases(every_version):
+                if release["version"] != f"go{version}":
+                    continue
+                for file in release["files"]:
+                    if (file["os"], file["arch"], file["kind"]) == (os_name, arch_name, "archive"):
+                        url = f"{net.GO}/dl/{file['filename']}"
+                        return Asset(file["filename"], url, file["sha256"], file["size"])
+                raise DotError(f"Go {version} has no build for {system.OS} {system.ARCH}")
+        raise DotError(f"there's no Go {version}")
+
+
 def _github_asset(tool: Tool, version: str, tag: str | None = None) -> Asset:
     for candidate in [tag] if tag else tags_for(tool, version):
         assets = net.release_assets(tool.repo, candidate)
