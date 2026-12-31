@@ -11,8 +11,8 @@ from urllib.parse import unquote
 
 
 def program(says: str, code: int = 0) -> bytes:
-    """A program that prints its version."""
-    return f'#!/bin/sh\necho "{says}"\nexit {code}\n'.encode()
+    """A program that prints its version, or completions when asked for them."""
+    return f'#!/bin/sh\n[ "$1" = completion ] && echo "completions for $2" || echo "{says}"\nexit {code}\n'.encode()
 
 
 def tar(files: dict[str, bytes], mode: int = 0o755) -> bytes:

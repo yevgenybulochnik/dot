@@ -58,6 +58,8 @@ def test_needed_tools_come_after_what_they_require(load):
         ('[tool.a]\nrepo = "a"\nasset = "a"\n', '"owner/name"'),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\nbin = ["../a"]\n', "inside the release"),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\nbin = []\n', "at least one bin"),
+        ('[tool.a]\nrepo = "a/a"\nasset = "a"\ncompletions = { fish = "x" }\n', "not fish"),
+        ('[tool.a]\nrepo = "a/a"\nasset = "a"\ncompletions = { zsh = { run = "x" } }\n', "cmd ="),
         ('[tool.a]\nmethod = "system"\nversion_regex = "x"\n', "around the version"),
         ('[tool.a]\nmethod = "system"\nversion_cmd = "a \'"\n', "can't read the command"),
         ('[tool."../a"]\nmethod = "system"\n', "can only have letters"),

@@ -10,11 +10,13 @@ DEMO = """
 repo = "me/demo"
 asset = "demo-*-{os}-{arch}.tar.gz"
 arch = { x86_64 = "amd64" }
+man = ["man/*.1"]
+completions = { zsh = { cmd = "demo completion zsh" }, bash = "demo.bash" }
 """
 
 
 def demo(version: str) -> dict[str, bytes]:
-    files = {"demo": program(f"demo {version}"), "README": b""}
+    files = {"demo": program(f"demo {version}"), "man/demo.1": b"page", "man/README": b"", "demo.bash": b"complete"}
     build = tar({f"demo-{version}/{name}": data for name, data in files.items()})
     return {f"demo-{version}-linux-amd64.tar.gz": build, f"demo-{version}-darwin-amd64.tar.gz": b"", "SHA256SUMS": b""}
 
@@ -42,7 +44,11 @@ def test_install_and_uninstall(ready, home, paths, github):
     out = ready("install", "demo", "--yes")
     assert "demo 1.1  demo-1.1-linux-amd64.tar.gz" in out and "warning" not in out
     assert run(home) == "demo 1.1"
-    assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.1", "current"]
+    share = home / ".local/share"
+    assert (share / "man/man1/demo.1").read_text() == "page"
+    assert (share / "zsh/site-functions/_demo").read_text() == "completions for zsh\n"
+    assert (share / "bash-completion/completions/demo").read_text() == "complete"
+    assert sorted(p.name for p in (share / "dot/demo").iterdir()) == ["1.1", "current"]
     assert 'tools = ["demo"]' in paths.profile.read_text()
     assert "✓ latest" in row(ready, "demo")
 
