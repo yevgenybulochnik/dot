@@ -1,5 +1,7 @@
 import os
 
+import pytest
+
 from dot import links as links_module
 
 AGENTS = """
@@ -132,6 +134,32 @@ def test_folder_link_can_become_a_link_per_item(dot, home):
     assert (home / "s/mine").read_text() == "mine\n"  # put back, since ~/s is a real folder again
     assert (home / "s/one").readlink() == dot.folder / "skills/one"
     assert (dot.folder / "skills/one/SKILL.md").is_file()
+
+
+def test_never_moves_the_dotfiles_through_a_linked_folder(dot, home):
+    dot.files("skills/one/SKILL.md")
+    (home / "s").symlink_to(dot.folder / "skills")  # linked by hand
+    dot.toml('[config.s]\nlinks = { "skills/*" = "~/s" }\n')
+    assert "already inside ~/dotfiles" in dot("link", "s", "--yes", code=1)
+    assert (dot.folder / "skills/one/SKILL.md").read_text() == "dotfiles skills/one/SKILL.md\n"
+
+
+@pytest.mark.parametrize("to", ["~", "{config}", "~/dotfiles", "~/.local", "~/.claude"])
+def test_refuses_to_replace_a_whole_folder_with_a_file(dot, home, to):
+    (home / ".claude").mkdir()
+    dot.toml(f'[config.zsh]\nlinks = {{ ".zshrc" = "{to}" }}\n')
+    assert "/.zshrc" in dot("link", "zsh", "--yes", code=1)
+    assert dot.folder.is_dir() and not (home / ".claude").is_symlink()
+
+
+def test_two_configs_cannot_share_a_destination(dot, home):
+    dot.files("work")
+    dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.work]\nlinks = { work = "~/.zshrc" }\n')
+    assert "is linked by zsh" in dot("link", "--all", code=1)
+    assert "is linked by zsh" in dot("link", "work", "--yes", code=1)
+    dot("unlink", "zsh", "--yes")
+    dot("link", "work")
+    assert (home / ".zshrc").readlink() == dot.folder / "work"
 
 
 def test_missing_source_is_an_error_but_other_configs_still_link(dot, home):
