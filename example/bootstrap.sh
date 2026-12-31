@@ -23,4 +23,6 @@ if [ ! -d "$HOME/dotfiles" ]; then
     git clone https://github.com/yevgenybulochnik/dotfiles.git "$HOME/dotfiles"
 fi
 
-# TODO: link the configs with dot, once that command exists.
+dot init "$HOME/dotfiles"
+# --yes: files in the way are moved aside without asking, and dot unlink puts them back.
+dot link --all --yes
