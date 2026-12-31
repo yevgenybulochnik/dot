@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "packaging>=26.4",
+    "textual>=8.2.8",
     "truststore>=0.10.5",
 ]
 
@@ -24,3 +25,6 @@ dev = [
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+"src/dot/tui.py" = ["RUF012"]  # Textual reads lists like BINDINGS from the class
