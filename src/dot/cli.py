@@ -7,7 +7,7 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
-from dot.catalog import FILE_NAME, Catalog, load_catalog
+from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
 from dot.configs import (
     LinkPlan,
     config_status,
@@ -21,8 +21,8 @@ from dot.configs import (
 from dot.errors import DotError
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
-from dot.state import load_profile, load_state, locked, save_profile
-from dot.tools import ToolPlan, carry_out, plan_installs, uninstall
+from dot.state import State, load_profile, load_state, locked, save_profile
+from dot.tools import ToolPlan, carry_out, detect_all, plan_installs, tool_status, uninstall
 from dot.versions import latest_versions
 
 
@@ -83,8 +83,30 @@ def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
 
 def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     catalog, state = open_catalog(paths), load_state(paths)
-    names = list(dict.fromkeys(args.names)) or list(catalog.configs)
-    check_configs(names, catalog)
+    names = list(dict.fromkeys(args.names))
+    if unknown := [name for name in names if name not in catalog.configs and name not in catalog.tools]:
+        raise DotError(f"no such config or tool: {', '.join(unknown)} (dot list shows them)")
+    configs = [name for name in catalog.configs if not names or name in names]
+    tools = [catalog.tools[name] for name in catalog.tools if not names or name in names]
+    if configs:
+        show_configs(configs, catalog, state, paths, each_link=bool(names))
+    if tools:
+        if configs:
+            say()
+        rows, summary = tool_rows(tools, state, paths)
+        print_table(TOOL_HEADER, rows, 3)
+        say(paint(f"\n{summary}", DIM))
+    if not names:
+        for kind, gone, remove in (
+            ("config", set(state.configs) - set(catalog.configs), "unlink"),
+            ("tool", set(state.tools) - set(catalog.tools), "uninstall"),
+        ):
+            for name in sorted(gone):
+                warn(f"{kind} {name} is no longer in {FILE_NAME}: dot {remove} {name} removes it")
+    return 0
+
+
+def show_configs(names: list[str], catalog: Catalog, state: State, paths: Paths, each_link: bool) -> None:
     statuses = {name: config_status(catalog.configs[name], catalog, state, paths) for name in names}
     rows = []
     for name, status in statuses.items():
@@ -92,22 +114,34 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
         needs = missing_tools(config, catalog, paths)
         note = "; ".join(x for x in (status.note, needs and f"needs {', '.join(needs)}") if x)
         rows.append([name, status.label, short_destinations(config, paths), note])
-    if rows:
-        print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
-    if args.names:
-        for name, status in statuses.items():
-            if status.links:
-                say()
-                say(paint(name, BOLD))
-            for link, how in status.links:
-                source = link.target.relative_to(catalog.folder)
-                say(f"  {paths.tilde(link.path)} -> {source}  {paint(how, GREEN if how == 'linked' else DIM)}")
-    else:
+    print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
+    if not each_link:
         linked = sum(status.label.startswith("✓") for status in statuses.values())
         say(paint(f"\n{plural(len(rows), 'config')}, {linked} linked", DIM))
-        for name in sorted(set(state.configs) - set(catalog.configs)):
-            warn(f"{name} is linked but no longer in {FILE_NAME}: dot unlink {name} removes its links")
-    return 0
+        return
+    for name, status in statuses.items():
+        if status.links:
+            say()
+            say(paint(name, BOLD))
+        for link, how in status.links:
+            source = link.target.relative_to(catalog.folder)
+            say(f"  {paths.tilde(link.path)} -> {source}  {paint(how, GREEN if how == 'linked' else DIM)}")
+
+
+TOOL_HEADER = ["TOOL", "INSTALLED", "LATEST", "STATUS"]
+
+
+def tool_rows(tools: list[Tool], state: State, paths: Paths) -> tuple[list[list[str]], str]:
+    """A table row per tool, and a line that sums them up."""
+    installed = detect_all(tools, state, paths)
+    latest = latest_versions(tools)
+    rows = []
+    for tool in tools:
+        now, newest = installed[tool.name], latest.get(tool.name)
+        status = tool_status(tool, now, newest)
+        rows.append([tool.name, now.version or "-", newest.version if newest else "-", status, now.note])
+    upgrades = sum(row[3].startswith("↑") for row in rows)
+    return rows, f"{plural(len(rows), 'tool')}, {plural(upgrades, 'upgrade')}"
 
 
 def check_configs(names: list[str], catalog: Catalog) -> None:
@@ -138,7 +172,8 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         if not names:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
         check_tools(names, catalog)
-        unknown = [name for name in names if name not in state.tools]
+        installed = detect_all([catalog.tools[name] for name in names], state, paths)
+        unknown = [name for name in names if installed[name].source != "dot"]
         latest = latest_versions([catalog.tools[name] for name in unknown])
         plans = plan_installs(names, catalog, latest, state, paths)
         show_installs(plans, paths)
@@ -308,8 +343,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("init", cmd_init, f"choose the folder that has your dotfiles and {FILE_NAME}")
     p.add_argument("folder", metavar="FOLDER")
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
-    p = add("status", cmd_status, "show which configs are linked, and each link of the ones you name")
-    p.add_argument("names", nargs="*", metavar="CONFIG")
+    p = add("status", cmd_status, "show which configs are linked and which tools are installed")
+    p.add_argument("names", nargs="*", metavar="NAME", help="a config (lists each of its links) or a tool")
     p = add("link", cmd_link, "link configs into place, moving aside what's there")
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")

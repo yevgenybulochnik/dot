@@ -4,7 +4,7 @@ import os
 import sys
 
 GREEN, YELLOW, RED, DIM, BOLD = "32", "33", "31", "2", "1"
-STATUS_COLORS = {"✓": GREEN, "!": RED}
+STATUS_COLORS = {"✓": GREEN, "↑": YELLOW, "≠": YELLOW, "?": YELLOW, "✗": RED, "!": RED}
 
 
 def paint(text: str, code: str) -> str:

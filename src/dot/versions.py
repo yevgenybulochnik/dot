@@ -4,6 +4,8 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+from packaging.version import InvalidVersion, Version
+
 from dot import net
 from dot.catalog import Tool
 
@@ -19,6 +21,16 @@ def version_of(tool: Tool, tag: str) -> str:
     if tool.tag_prefix:
         return tag.removeprefix(tool.tag_prefix)
     return tag[1:] if re.match(r"v\d", tag) else tag
+
+
+def compare(installed: str, latest: str) -> str:
+    """same, upgrade, or differs when they can't be put in order (like "nightly")."""
+    if installed == latest:
+        return "same"
+    try:
+        return "upgrade" if Version(installed) < Version(latest) else "same"
+    except InvalidVersion:
+        return "differs"
 
 
 def latest_versions(tools: list[Tool]) -> dict[str, Latest]:

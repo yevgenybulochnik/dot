@@ -2,6 +2,7 @@
 
 import difflib
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -49,6 +50,8 @@ class Tool:
     description: str
     bins: dict[str, str]  # each command it provides, and its path in the release
     requires: tuple[str, ...]
+    version_command: str
+    version_regex: str
     lib: str | None  # a system library: looked up instead of a command
     only: str | None  # the one OS that needs it
     elsewhere: tuple[Path, ...]  # git: other folders where a checkout counts as installed
@@ -166,12 +169,26 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     for key in ("os", "arch"):
         if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
             raise DotError(f"{where}: {key} must map names to text in quotes")
+    try:
+        words = shlex.split(entry.get("version_cmd", name))
+    except ValueError as e:
+        raise DotError(f"{where}: can't read the command {entry['version_cmd']}: {e}") from None
+    if not words:
+        raise DotError(f"{where}: version_cmd is empty")
+    try:
+        regex = re.compile(entry.get("version_regex", r"(\d+\.\d+(?:\.\d+)?)"))
+    except re.error as e:
+        raise DotError(f"{where}: version_regex isn't a valid pattern: {e}") from None
+    if regex.groups < 1:
+        raise DotError(f"{where}: version_regex needs (...) around the version")
     return Tool(
         name=name,
         method=method,
         description=entry.get("description", ""),
         bins=bins,
         requires=tuple(entry.get("requires", [])),
+        version_command=entry.get("version_cmd", f"{next(iter(bins), name)} --version"),
+        version_regex=regex.pattern,
         lib=entry.get("lib"),
         only=entry.get("only"),
         elsewhere=tuple(_expand(where, folder, paths) for folder in entry.get("elsewhere", [])),

@@ -16,6 +16,7 @@ name = "dot"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "packaging" },
     { name = "truststore" },
 ]
 
@@ -26,7 +27,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "truststore", specifier = ">=0.10.5" }]
+requires-dist = [
+    { name = "packaging", specifier = ">=26.4" },
+    { name = "truststore", specifier = ">=0.10.5" },
+]
 
 [package.metadata.requires-dev]
 dev = [

@@ -5,6 +5,7 @@ description = "Install the tools my dotfiles use and link their configs, per use
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "packaging>=26.4",
     "truststore>=0.10.5",
 ]
 
