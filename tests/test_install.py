@@ -57,12 +57,18 @@ def test_nothing_happens_without_a_yes(ready, home):
     assert not (home / ".local/share/dot").exists()
 
 
-def test_versions(ready, home, github):
+def test_versions_and_outdated(ready, home, github):
+    assert "hasn't installed any tools" in ready("outdated")
     ready("install", "demo@v1.0", "--yes")  # v1.0 and 1.0 are the same version
     assert run(home) == "demo 1.0"
+    assert "↑ upgrade" in row(ready, "demo")
+    assert "demo  1.0        1.1     ↑ upgrade" in ready("outdated")
     assert "demo 1.0 -> 1.1" in ready("install", "demo@1.1", "--yes")
     assert run(home) == "demo 1.1"
+    assert "up to date" in ready("outdated")
     github.release("me/demo", "v1.2", demo("1.2"))
+    assert "up to date" in ready("outdated")  # checked a moment ago
+    assert "1.2" in ready("outdated", "--refresh")
     ready("install", "demo@1.2", "--yes")
     assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.1", "1.2", "current"]
     assert "me/demo has no release 9" in ready("install", "demo@9", "--yes", code=1)
@@ -89,3 +95,14 @@ def test_uninstall_works_without_the_catalog(ready, home):
     (ready.folder / "dot.toml").unlink()
     ready("uninstall", "demo", "--yes")
     assert not os.path.lexists(home / ".local/bin/demo")
+
+
+def test_offline(ready, home, github):
+    ready("install", "demo@1.0", "--yes")
+    assert "? unknown" in row(ready, "demo", "--offline")
+    ready("status")
+    github.server.shutdown()
+    github.server.server_close()
+    out = row(ready, "demo", "--refresh")
+    assert "↑ upgrade" in out and "check failed: can't reach 127.0.0.1" in out
+    assert "couldn't check demo" in ready("outdated", "--refresh")
