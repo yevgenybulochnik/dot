@@ -3,7 +3,10 @@
 import os
 import platform
 import shlex
+import signal
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from dot.errors import DotError
@@ -43,9 +46,21 @@ def run(command: list[str | Path], timeout: int, env: dict[str, str] | None = No
 def run_here(command: list[str]) -> bool:
     """Run a program in dot's own terminal, so it can ask for things and show its output. Returns whether it worked."""
     try:
-        return subprocess.run(command, check=False).returncode == 0
+        with ignoring_ctrl_c():
+            return subprocess.run(command, check=False).returncode == 0
     except OSError as e:
         raise DotError(f"can't run {command[0]}: {e}") from None
+
+
+@contextmanager
+def ignoring_ctrl_c() -> Iterator[None]:
+    """The terminal sends ctrl+c to dot too. This leaves it to the program, so it can clean up while dot waits."""
+    # Not SIG_IGN: the program would inherit that, and ignore ctrl+c as well.
+    before = signal.signal(signal.SIGINT, lambda *_: None)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def last_lines(text: str, most: int = 8) -> str:
