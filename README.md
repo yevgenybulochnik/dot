@@ -23,9 +23,11 @@ dot uninstall nvim
 
 [example/dot.toml](example/dot.toml) shows the file format, and [example/bootstrap.sh](example/bootstrap.sh) sets up a new machine.
 
+- **Mistakes in `dot.toml`** are listed all together, and nothing is changed until they're fixed. `dot status` is a quick way to check the file.
 - **Nothing is lost:** a file that's in the way is moved to `~/.local/state/dot/backups`, and `dot unlink` or `dot uninstall` puts it back.
 - **Editing** a linked file changes it in your dotfiles, so there's nothing to run afterwards.
 - **`"folder/*"`** links each item in a folder on its own. Run `dot link` again after adding or removing one; `dot status` shows `! changed` until you do.
+- **Two configs can link to the same place**, such as one for home and one for work. dot links only one of them at a time: `dot unlink` one before linking the other.
 
 ### Interface
 
