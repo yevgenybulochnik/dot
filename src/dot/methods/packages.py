@@ -1,6 +1,7 @@
 """System packages: they need sudo, so dot says what to run, and only runs it when it's told to."""
 
 import ctypes.util
+import os
 import shlex
 import shutil
 
@@ -38,7 +39,8 @@ def install_command(tools: list[Tool], yes: bool = False) -> list[str]:
         return []
     if system.OS == "macos":
         return ["brew", "install", *packages]
-    return ["sudo", "apt", "install", *(["-y"] if yes else []), *packages]
+    sudo = [] if os.geteuid() == 0 else ["sudo"]  # root may not have sudo, as in many containers
+    return [*sudo, "apt", "install", *(["-y"] if yes else []), *packages]
 
 
 def how_to_install(tools: list[Tool]) -> list[str]:
