@@ -1,9 +1,12 @@
 """System packages with --system, using a sudo and an apt that only act inside the test's home folder."""
 
 import shutil
+import signal
 
 import pytest
 from fake_github import NVM
+
+from dot import system
 
 
 def test_packages_go_first(apt, home):
@@ -98,3 +101,14 @@ def test_sync_gets_what_tools_and_configs_need(apt, home, paths):
     assert out == "To install the system packages, run:\n  sudo apt install shell\n"
     apt("sync", "--system", "--yes")
     assert (home / "fake/shell").exists()
+
+
+def test_ctrl_c_is_for_the_program(home):
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)  # whatever pytest does with it
+    try:
+        assert not system.run_here(["sh", "-c", "kill -INT $PPID; sleep 0.1; exit 130"])
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler  # as before, once it's finished
+    except KeyboardInterrupt:
+        pytest.fail("it stopped dot too")
+    finally:
+        signal.signal(signal.SIGINT, before)
