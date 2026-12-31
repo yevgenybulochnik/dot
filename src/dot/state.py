@@ -74,7 +74,10 @@ def load_state(paths: Paths) -> State:
             {name: [_record(r) for r in config["links"]] for name, config in data["configs"].items()},
             {
                 name: ToolRecord(
-                    tool["method"], tool["version"], [_record(r) for r in tool["links"]], tool.get("package", "")
+                    tool["method"],
+                    tool["version"],
+                    [_record(r) for r in tool["links"]],
+                    tool.get("package", ""),
                 )
                 for name, tool in data.get("tools", {}).items()
             },

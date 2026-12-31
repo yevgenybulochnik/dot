@@ -110,6 +110,10 @@ class ToolPlan:
     note: str = ""
     moves: list[Path] = field(default_factory=list)
 
+    @property
+    def changes(self) -> bool:
+        return self.action in ("install", "relink", "adopt")
+
 
 def plan_installs(
     requested: dict[str, str | None],

@@ -4,7 +4,7 @@ import os
 import subprocess
 
 import pytest
-from fake_github import program, tar
+from fake_github import program, row, tar
 
 from dot import system
 from dot.methods import packages
@@ -29,10 +29,6 @@ uninstall) rm "$tools/$3" "$bin/$3" ;;
 esac
 exit 0
 """
-
-
-def row(dot, name: str, *args: str) -> str:
-    return next(line for line in dot("status", name, *args).splitlines() if line.startswith(name))
 
 
 # --- uv ---------------------------------------------------------------------------

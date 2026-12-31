@@ -8,44 +8,22 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
-from dot.configs import (
-    LinkPlan,
-    config_status,
-    describe,
-    link_config,
-    missing_tools,
-    plan_links,
-    short_destinations,
-    unlink_config,
-)
+from dot.configs import config_status, missing_tools, plan_links, short_destinations, unlink_config
 from dot.errors import DotError
 from dot.latest import latest_versions
 from dot.methods import METHODS
-from dot.methods.packages import how_to_install
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
+from dot.run import Plans, confirm, run_plans
+from dot.session import Session, open_catalog, open_session
 from dot.state import State, load_profile, load_state, locked, save_profile
-from dot.tools import ToolPlan, carry_out, detect_all, plan_installs, tool_status, uninstall
-
-
-def open_catalog(paths: Paths) -> Catalog:
-    """The dotfiles folder is $DOT_DIR, else the one dot init saved. It never depends on the current folder."""
-    if chosen := os.environ.get("DOT_DIR"):
-        return load_catalog(Path(os.path.abspath(os.path.expanduser(chosen))), paths)
-    if saved := load_profile(paths).dotfiles:
-        return load_catalog(paths.expand(saved), paths)
-    raise DotError("which folder has your dotfiles? Tell dot once, for example: dot init ~/dotfiles")
-
-
-def confirm(question: str, yes: bool) -> bool:
-    if yes:
-        return True
-    if not sys.stdin.isatty():
-        raise DotError("no terminal to ask on: pass --yes to go ahead")
-    try:
-        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
-    except EOFError:
-        return False
+from dot.tools import (
+    ToolPlan,
+    detect_all,
+    plan_installs,
+    tool_status,
+    uninstall,
+)
 
 
 def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
@@ -84,7 +62,8 @@ def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
 
 
 def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
-    catalog, state = open_catalog(paths), load_state(paths)
+    session = open_session(paths)
+    catalog, state = session.catalog, session.state
     names = list(dict.fromkeys(args.names))
     if unknown := [name for name in names if name not in catalog.configs and name not in catalog.tools]:
         raise DotError(f"no such config or tool: {', '.join(unknown)} (dot list shows them)")
@@ -95,7 +74,7 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     if tools:
         if configs:
             say()
-        rows, summary = tool_rows(tools, state, paths, args)
+        rows, summary = tool_rows(tools, session, args)
         print_table(TOOL_HEADER, rows, 3)
         say(paint(f"\n{summary}", DIM))
     if not names:
@@ -133,10 +112,10 @@ def show_configs(names: list[str], catalog: Catalog, state: State, paths: Paths,
 TOOL_HEADER = ["TOOL", "INSTALLED", "LATEST", "STATUS"]
 
 
-def tool_rows(tools: list[Tool], state: State, paths: Paths, args: argparse.Namespace) -> tuple[list[list[str]], str]:
+def tool_rows(tools: list[Tool], session: Session, args: argparse.Namespace) -> tuple[list[list[str]], str]:
     """A table row per tool, and a line that sums them up."""
-    installed = detect_all(tools, state, paths)
-    latest = latest_versions(tools, paths, refresh=args.refresh, offline=args.offline)
+    installed = detect_all(tools, session.state, session.paths)
+    latest = latest_versions(tools, session.paths, refresh=args.refresh, offline=args.offline)
     rows = []
     for tool in tools:
         now, newest = installed[tool.name], latest.get(tool.name)
@@ -164,10 +143,10 @@ def age(seconds: float) -> str:
 
 
 def cmd_outdated(args: argparse.Namespace, paths: Paths) -> int:
-    catalog, state = open_catalog(paths), load_state(paths)
-    check_tools(args.names, catalog)
-    tools = [tool for name, tool in catalog.tools.items() if name in (args.names or state.tools)]
-    rows, summary = tool_rows(tools, state, paths, args)
+    session = open_session(paths)
+    check_tools(args.names, session.catalog)
+    tools = [tool for name, tool in session.catalog.tools.items() if name in (args.names or session.state.tools)]
+    rows, summary = tool_rows(tools, session, args)
     if outdated := [row for row in rows if row[3].startswith("↑")]:
         print_table(TOOL_HEADER, outdated, 3)
     unchecked = [row[0] for row in rows if "check failed" in row[4]]
@@ -195,102 +174,31 @@ def check_tools(names: Iterable[str], catalog: Catalog) -> None:
         raise DotError(f"no such tool: {', '.join(unknown)} ({hint})")
 
 
-def new_backups(paths: Paths) -> Path:
-    return paths.backups / time.strftime("%Y%m%d-%H%M%S")
-
-
 def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
-        catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
-        requested: dict[str, str | None] = dict.fromkeys(catalog.tools) if args.all else {}
+        session = open_session(paths)
+        requested: dict[str, str | None] = dict.fromkeys(session.catalog.tools) if args.all else {}
         for text in args.names:
             name, _, version = text.partition("@")
             requested[name] = version or None
         if not requested:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
-        check_tools(requested, catalog)
-        names = list(requested) if args.no_deps else catalog.with_requires(requested)
-        installed = detect_all([catalog.tools[name] for name in names], state, paths)
-        unknown = [
-            n
-            for n in names
-            if installed[n].source not in ("dot", "uv", "system") and not requested.get(n) and not catalog.tools[n].pin
-        ]
-        latest = latest_versions([catalog.tools[name] for name in unknown], paths)
-        plans = plan_installs(requested, names, catalog, installed, latest, state, paths)
-        show_installs(plans, paths)
-        changes = [plan for plan in plans if plan.action in ("install", "relink", "adopt")]
-        if any(plan.action == "install" or plan.moves for plan in changes) and not confirm("Go ahead?", args.yes):
-            say("Nothing changed.")
-            return 0
-        backups, failed = new_backups(paths), [plan.tool.name for plan in plans if plan.action == "error"]
-        say()
-        for plan in changes:
-            label = f"{plan.tool.name} {plan.version}"
-            say(paint(f"{'installing' if plan.action == 'install' else 'updating'} {label}", BOLD))
-            try:
-                carry_out(plan, state, backups, paths)
-                say(f"  {paint('done', GREEN)}")
-            except (DotError, OSError) as e:
-                failed.append(plan.tool.name)
-                say(f"  {paint('failed', RED)}: {e}")
-        profile.tools += [name for name in requested if name in state.tools and name not in failed]
-        save_profile(profile, paths)
-        for line in after_install(changes, failed, catalog, state, paths):
-            say(line)
-    say_how_to_install([plan.tool for plan in plans if plan.action == "skip"])
-    skipped = [plan.tool.name for plan in plans if plan.action == "skip" and plan.asked and not args.all]
-    if failed or skipped:
-        say(paint(f"Not installed: {', '.join(failed + skipped)}", RED))
-    return 1 if failed or skipped else 0
+        check_tools(requested, session.catalog)
+        plans = Plans(tools=install_plans(requested, session, not args.no_deps), remember=True)
+        code = run_plans(plans, session, args.yes)
+    if skipped := [plan.tool.name for plan in plans.tools if plan.action == "skip" and plan.asked and not args.all]:
+        say(paint(f"Not installed: {', '.join(skipped)}", RED))
+    return 1 if skipped else code
 
 
-def say_how_to_install(tools: list[Tool]) -> None:
-    """The commands for system packages, which dot never runs because they need sudo."""
-    if tools:
-        say("To install the system packages, run:")
-        for command in how_to_install(tools):
-            say(f"  {command}")
-
-
-def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
-    say(paint("Plan", BOLD))
-    labels = {}
-    for plan in plans:
-        version = f"{plan.old_version} -> {plan.version}" if plan.old_version else plan.version
-        labels[plan.tool.name] = f"{plan.tool.name} {version}" if plan.action == "install" else plan.tool.name
-    width = max(map(len, labels.values()))
-    for plan in plans:
-        note = plan.note
-        if plan.action == "error":
-            say(f"  {paint('error  ', RED)}  {plan.tool.name}: {note}")
-        elif note:  # nothing to say about a tool that's here some other way
-            say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint(note, DIM)}")
-        elif plan.asked:
-            say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint('already here, not from dot', DIM)}")
-    show_moves([path for plan in plans for path in plan.moves], "uninstall", paths)
-
-
-def after_install(
-    changes: list[ToolPlan], failed: list[str], catalog: Catalog, state: State, paths: Paths
-) -> list[str]:
-    done = [plan.tool for plan in changes if plan.tool.name not in failed]
-    if not done:
-        return []
-    lines = []
-    if any(tool.bins for tool in done) and str(paths.bin) not in os.environ.get("PATH", "").split(os.pathsep):
-        lines.append(f"{paths.tilde(paths.bin)} isn't on PATH, so add it to find these commands.")
-    zshrc, folder = paths.home / ".zshrc", paths.zsh_completions
-    has_completions = any("zsh" in tool.completions for tool in done)
-    if has_completions and zshrc.is_file() and folder.name not in zshrc.read_text(errors="replace"):
-        lines.append(f"zsh completions are in {paths.tilde(folder)}: add that to fpath in .zshrc, before compinit.")
-    unlinked = [t.name for t in done if t.name in catalog.configs and t.name not in state.configs]
-    unlinked = [
-        n for n in unlinked if not config_status(catalog.configs[n], catalog, state, paths).label.startswith("✓")
-    ]
-    if unlinked:
-        lines.append(f"Not linked yet: dot link {' '.join(unlinked)}")
-    return lines
+def install_plans(requested: dict[str, str | None], session: Session, deps: bool) -> list[ToolPlan]:
+    catalog, state, paths = session.catalog, session.state, session.paths
+    names = catalog.with_requires(requested) if deps else list(requested)
+    tools = [catalog.tools[name] for name in names]
+    installed = detect_all(tools, state, paths)
+    here = ("dot", "uv", "system")
+    unknown = [t for t in tools if installed[t.name].source not in here and not requested.get(t.name) and not t.pin]
+    return plan_installs(requested, names, catalog, installed, latest_versions(unknown, paths), state, paths)
 
 
 def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
@@ -342,66 +250,14 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
 
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
-        catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
+        session = open_session(paths)
+        catalog = session.catalog
         names = list(catalog.configs) if args.all else list(dict.fromkeys(args.names))
         if not names:
             raise DotError("name the configs to link (dot list shows them), or pass --all")
         check_configs(names, catalog)
-        plans = plan_links([catalog.configs[name] for name in names], catalog, state, paths)
-        show_plans(plans, paths)
-        if any(plan.moves for plan in plans if not plan.error) and not confirm("Go ahead?", args.yes):
-            say("Nothing changed.")
-            return 0
-        backups = new_backups(paths)
-        done, failed = [], [plan.config.name for plan in plans if plan.error]
-        say()
-        for plan in plans:
-            name = plan.config.name
-            if plan.error:
-                continue
-            was_done = plan.is_done
-            try:
-                link_config(plan, catalog, state, backups, paths)
-            except (DotError, OSError) as e:
-                failed.append(name)
-                say(f"{paint('failed', RED)} {name}: {e}")
-                continue
-            done.append(name)
-            say(f"{paint('already linked' if was_done else 'linked', GREEN)} {name}")
-        profile.configs += done
-        save_profile(profile, paths)
-    missing: dict[str, None] = {}
-    for name in done:
-        if needs := missing_tools(catalog.configs[name], catalog, paths):
-            say(f"{name} needs tools that aren't installed: {', '.join(needs)}")
-            missing |= dict.fromkeys(needs)
-    if can := [name for name in missing if METHODS[catalog.tools[name].method].installs]:
-        say(f"To install them: dot install {' '.join(can)}")
-    say_how_to_install([catalog.tools[name] for name in missing if name not in can])
-    if failed:
-        say(paint(f"Not linked: {', '.join(failed)}", RED))
-    return 1 if failed else 0
-
-
-def show_plans(plans: list[LinkPlan], paths: Paths) -> None:
-    say(paint("Plan", BOLD))
-    width = max(len(plan.config.name) for plan in plans)
-    for plan in plans:
-        if plan.error:
-            say(f"  {paint('error', RED)} {plan.config.name}: {plan.error}")
-            continue
-        detail = "already linked" if plan.is_done else short_destinations(plan.config, paths)
-        say(f"  link  {plan.config.name:<{width}}  {paint(detail, DIM)}")
-        for path in plan.removes:
-            say(f"        removes {paths.tilde(path)}, which it no longer has")
-    show_moves([path for plan in plans if not plan.error for path in plan.moves], "unlink", paths)
-
-
-def show_moves(moves: list[Path], undo: str, paths: Paths) -> None:
-    if moves:
-        say(paint(f"Moved aside first (dot {undo} puts them back)", BOLD))
-    for path in moves:
-        say(f"  {paths.tilde(path)} ({describe(path, paths)})")
+        plans = plan_links([catalog.configs[name] for name in names], catalog, session.state, paths)
+        return run_plans(Plans(configs=plans, remember=True), session, args.yes)
 
 
 def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
@@ -447,7 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add(name: str, func, help: str) -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help, description=help[0].upper() + help[1:] + ".")
-        command.set_defaults(func=func)
+        command.set_defaults(func=func, command=name)
         return command
 
     p = add("init", cmd_init, f"choose the folder that has your dotfiles and {FILE_NAME}")

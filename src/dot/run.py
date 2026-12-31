@@ -1,0 +1,187 @@
+"""What every command that changes something does: show the plan, ask, carry it out, and say what's next."""
+
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dot.catalog import Tool
+from dot.configs import LinkPlan, config_status, describe, link_config, missing_tools, short_destinations
+from dot.errors import DotError
+from dot.methods import METHODS
+from dot.methods.packages import how_to_install
+from dot.output import BOLD, DIM, GREEN, RED, paint, say
+from dot.paths import Paths
+from dot.session import Session
+from dot.state import save_profile
+from dot.tools import ToolPlan, carry_out
+
+
+@dataclass
+class Plans:
+    tools: list[ToolPlan] = field(default_factory=list)
+    configs: list[LinkPlan] = field(default_factory=list)
+    remember: bool = False  # add what was asked for to this machine's profile
+
+    @property
+    def has_changes(self) -> bool:
+        return any(plan.changes for plan in self.tools) or any(
+            not plan.error and not plan.is_done for plan in self.configs
+        )
+
+    @property
+    def needs_a_yes(self) -> bool:
+        """Links with nothing in their way are made without asking."""
+        return any(plan.action == "install" or plan.moves for plan in self.tools if plan.changes) or any(
+            plan.moves for plan in self.configs if not plan.error
+        )
+
+
+@dataclass
+class Result:
+    tools: list[ToolPlan] = field(default_factory=list)  # changed
+    configs: list[LinkPlan] = field(default_factory=list)  # linked, or linked already
+    failed_tools: list[str] = field(default_factory=list)
+    failed_configs: list[str] = field(default_factory=list)
+
+
+def confirm(question: str, yes: bool) -> bool:
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        raise DotError("no terminal to ask on: pass --yes to go ahead")
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def run_plans(plans: Plans, session: Session, yes: bool) -> int:
+    """The whole flow for the command line. Returns the exit code."""
+    show_plans(plans, session.paths)
+    if plans.needs_a_yes and not confirm("Go ahead?", yes):
+        say("Nothing changed.")
+        return 0
+    say()
+    result = carry_out_plans(plans, session)
+    show_next_steps(plans, result, session)
+    if result.failed_tools:
+        say(paint(f"Not installed: {', '.join(result.failed_tools)}", RED))
+    if result.failed_configs:
+        say(paint(f"Not linked: {', '.join(result.failed_configs)}", RED))
+    return 1 if result.failed_tools or result.failed_configs else 0
+
+
+# --- the plan ---------------------------------------------------------------------
+
+
+def show_plans(plans: Plans, paths: Paths) -> None:
+    say(paint("Plan", BOLD))
+    lines: list[tuple[str, str, str]] = []  # action, name, note
+    for plan in plans.tools:
+        name = plan.tool.name
+        if plan.action == "install":
+            name += f" {plan.old_version} -> {plan.version}" if plan.old_version else f" {plan.version}"
+        # A tool that's here some other way only gets a line if it was asked for.
+        if plan.note or plan.asked:
+            lines.append((plan.action, name, plan.note or "already here, not from dot"))
+    for plan in plans.configs:
+        note = "already linked" if plan.is_done else short_destinations(plan.config, paths)
+        lines.append(("error" if plan.error else "link", plan.config.name, plan.error or note))
+        lines += [("", "", f"removes {paths.tilde(path)}, which it no longer has") for path in plan.removes]
+    width = max((len(name) for action, name, _ in lines if action != "error"), default=0)
+    for action, name, note in lines:
+        if action == "error":
+            say(f"  {paint('error   ', RED)} {name}: {note}")
+        else:
+            say(f"  {action:<8} {name:<{width}}  {paint(note, DIM)}")
+    for undo, moves in (
+        ("uninstall", [path for plan in plans.tools for path in plan.moves]),
+        ("unlink", [path for plan in plans.configs if not plan.error for path in plan.moves]),
+    ):
+        if moves:
+            say(paint(f"Moved aside first (dot {undo} puts them back)", BOLD))
+        for path in moves:
+            say(f"  {paths.tilde(path)} ({describe(path, paths)})")
+
+
+# --- doing it ---------------------------------------------------------------------
+
+
+def carry_out_plans(plans: Plans, session: Session) -> Result:
+    """Tools first, then configs. One failure doesn't stop the rest, and state is saved after each."""
+    paths, state, profile = session.paths, session.state, session.profile
+    backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
+    result = Result(
+        failed_tools=[plan.tool.name for plan in plans.tools if plan.action == "error"],
+        failed_configs=[plan.config.name for plan in plans.configs if plan.error],
+    )
+    for plan in plans.tools:
+        if not plan.changes:
+            continue
+        say(paint(f"{'installing' if plan.action == 'install' else 'updating'} {plan.tool.name} {plan.version}", BOLD))
+        try:
+            carry_out(plan, state, backups, paths)
+        except (DotError, OSError) as e:
+            result.failed_tools.append(plan.tool.name)
+            say(f"  {paint('failed', RED)}: {e}")
+            continue
+        result.tools.append(plan)
+        say(f"  {paint('done', GREEN)}")
+    for plan in plans.configs:
+        if plan.error:
+            continue
+        was_done = plan.is_done
+        try:
+            link_config(plan, session.catalog, state, backups, paths)
+        except (DotError, OSError) as e:
+            result.failed_configs.append(plan.config.name)
+            say(f"{paint('failed', RED)} {plan.config.name}: {e}")
+            continue
+        result.configs.append(plan)
+        say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
+    if plans.remember:
+        asked = [plan.tool.name for plan in plans.tools if plan.asked]
+        profile.tools += [name for name in asked if name in state.tools and name not in result.failed_tools]
+        profile.configs += [plan.config.name for plan in result.configs]
+    save_profile(profile, paths)
+    return result
+
+
+# --- what's next ------------------------------------------------------------------
+
+
+def show_next_steps(plans: Plans, result: Result, session: Session) -> None:
+    catalog, state, paths = session.catalog, session.state, session.paths
+    new = [plan.tool for plan in result.tools if plan.action in ("install", "adopt")]
+    if any(tool.bins for tool in new) and str(paths.bin) not in os.environ.get("PATH", "").split(os.pathsep):
+        say(f"{paths.tilde(paths.bin)} isn't on PATH, so add it to find these commands.")
+    if any("zsh" in tool.completions for tool in new) and not _zsh_finds_completions(paths):
+        folder = paths.tilde(paths.zsh_completions)
+        say(f"zsh completions are in {folder}: add that to fpath in .zshrc, before compinit.")
+    configs = [catalog.configs[tool.name] for tool in new if tool.name in catalog.configs]
+    linked = [config for config in configs if config_status(config, catalog, state, paths).label.startswith("✓")]
+    if unlinked := [config.name for config in configs if config not in linked]:
+        say(f"Not linked yet: dot link {' '.join(unlinked)}")
+
+    system = {plan.tool.name: plan.tool for plan in plans.tools if plan.action == "skip"}
+    can_install: dict[str, Tool] = {}
+    for plan in result.configs:
+        needs = [catalog.tools[name] for name in missing_tools(plan.config, catalog, paths)]
+        if needs:
+            say(f"{plan.config.name} needs tools that aren't installed: {', '.join(tool.name for tool in needs)}")
+        for tool in needs:
+            (can_install if METHODS[tool.method].installs else system)[tool.name] = tool
+    if can_install:
+        say(f"To install them: dot install {' '.join(can_install)}")
+    if system:  # dot never runs these, because they need sudo
+        say("To install the system packages, run:")
+        for command in how_to_install(list(system.values())):
+            say(f"  {command}")
+
+
+def _zsh_finds_completions(paths: Paths) -> bool:
+    """Whether .zshrc mentions the folder. Without a .zshrc there's nobody to tell."""
+    zshrc: Path = paths.home / ".zshrc"
+    return not zshrc.is_file() or paths.zsh_completions.name in zshrc.read_text(errors="replace")

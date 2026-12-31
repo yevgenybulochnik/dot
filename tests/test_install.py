@@ -2,43 +2,9 @@ import gzip
 import os
 
 import pytest
-from fake_github import program, tar, zipped
+from fake_github import DEMO, demo, program, row, run, tar, zipped
 
-from dot import system
 from dot.methods.base import folder_of
-
-DEMO = """
-[tool.demo]
-repo = "me/demo"
-asset = "demo-*-{os}-{arch}.tar.gz"
-arch = { x86_64 = "amd64" }
-man = ["man/*.1"]
-completions = { zsh = { cmd = "demo completion zsh" }, bash = "demo.bash" }
-"""
-
-
-def demo(version: str) -> dict[str, bytes]:
-    files = {"demo": program(f"demo {version}"), "man/demo.1": b"page", "man/README": b"", "demo.bash": b"complete"}
-    build = tar({f"demo-{version}/{name}": data for name, data in files.items()})
-    return {f"demo-{version}-linux-amd64.tar.gz": build, f"demo-{version}-darwin-amd64.tar.gz": b"", "SHA256SUMS": b""}
-
-
-@pytest.fixture
-def ready(dot, github):
-    """dot with a catalog that has demo, and releases 1.0 and 1.1 of it."""
-    dot.toml(DEMO)
-    for version in ("1.0", "1.1"):
-        github.release("me/demo", f"v{version}", demo(version))
-    return dot
-
-
-def run(home, command: str = "demo") -> str:
-    worked, out, error = system.try_run([home / ".local/bin" / command, "--version"], 5)
-    return out.strip() if worked else error
-
-
-def row(dot, name: str, *args: str) -> str:
-    return next(line for line in dot("status", name, *args).splitlines() if line.startswith(name))
 
 
 def test_install_and_uninstall(ready, home, paths, github):

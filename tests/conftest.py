@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from fake_github import FakeGitHub
+from fake_github import DEMO, FakeGitHub, demo
 
 from dot import net, system
 from dot.cli import main
@@ -77,3 +77,12 @@ def github(monkeypatch):
     yield github
     github.server.shutdown()
     github.server.server_close()
+
+
+@pytest.fixture
+def ready(dot, github):
+    """dot with a catalog that has demo, and releases 1.0 and 1.1 of it."""
+    dot.toml(DEMO)
+    for version in ("1.0", "1.1"):
+        github.release("me/demo", f"v{version}", demo(version))
+    return dot

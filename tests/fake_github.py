@@ -9,6 +9,8 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
+from dot import system
+
 
 def program(says: str, code: int = 0) -> bytes:
     """A program that prints its version, or completions when asked for them."""
@@ -118,3 +120,30 @@ class FakeGitHub:
 
     def asked(self, start: str) -> int:
         return sum(path.startswith(start) for path, _ in self.requests)
+
+
+# A tool to install from it
+
+DEMO = """
+[tool.demo]
+repo = "me/demo"
+asset = "demo-*-{os}-{arch}.tar.gz"
+arch = { x86_64 = "amd64" }
+man = ["man/*.1"]
+completions = { zsh = { cmd = "demo completion zsh" }, bash = "demo.bash" }
+"""
+
+
+def demo(version: str) -> dict[str, bytes]:
+    files = {"demo": program(f"demo {version}"), "man/demo.1": b"page", "man/README": b"", "demo.bash": b"complete"}
+    build = tar({f"demo-{version}/{name}": data for name, data in files.items()})
+    return {f"demo-{version}-linux-amd64.tar.gz": build, f"demo-{version}-darwin-amd64.tar.gz": b"", "SHA256SUMS": b""}
+
+
+def run(home, command: str = "demo") -> str:
+    worked, out, error = system.try_run([home / ".local/bin" / command, "--version"], 5)
+    return out.strip() if worked else error
+
+
+def row(dot, name: str, *args: str) -> str:
+    return next(line for line in dot("status", name, *args).splitlines() if line.startswith(name))
