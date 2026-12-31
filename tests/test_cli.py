@@ -14,7 +14,7 @@ def test_init_needs_a_folder_with_a_catalog(dot, home, paths):
     assert (
         paths.profile.read_text()
         == before
-        == '# What this machine uses, written by dot.\ndotfiles = "~/dotfiles"\nconfigs = []\ntools = []\nhold = {}\n'
+        == '# What this machine uses, written by dot. dot sync installs and links it again.\ndotfiles = "~/dotfiles"\nconfigs = []\ntools = []\nhold = {}\n'
     )
 
 

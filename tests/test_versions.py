@@ -1,4 +1,4 @@
-"""Changing versions over time: upgrade, rollback and hold."""
+"""Changing versions over time: upgrade, rollback, hold, and sync."""
 
 import pytest
 from fake_github import DEMO, demo, row, run
@@ -97,6 +97,35 @@ def test_a_repair_keeps_the_version(ready, home, paths):
 
 
 SYNC = DEMO + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'
+
+
+def test_sync_sets_up_a_machine_from_its_profile(ready, home, paths):
+    ready.toml(SYNC)
+    assert "lists nothing yet" in ready("sync")
+    paths.profile.write_text('dotfiles = "~/dotfiles"\nconfigs = ["zsh", "old"]\ntools = ["demo", "gone"]\n')
+    assert "pass --yes" in ready("sync", code=1)
+    out = ready("sync", "--yes")
+    assert (
+        "tool gone is in ~/.config/dot/profile.toml but no longer in dot.toml: skipped" in out and "config old" in out
+    )
+    assert run(home) == "demo 1.1" and (home / ".zshrc").is_symlink()
+    assert "needs tools" not in out
+    assert '"gone"' in paths.profile.read_text()  # it may only be missing from this branch of the dotfiles
+
+
+def test_sync_repairs_and_then_has_nothing_to_do(ready, home, github):
+    ready.toml(SYNC)
+    ready("install", "demo", "--yes")
+    ready("link", "zsh")
+    assert "Everything is in place: 1 tool and 1 config." in ready("sync")
+    (home / ".zshrc").unlink()
+    (home / ".local/bin/demo").unlink()
+    github.release("me/demo", "v1.2", demo("1.2"))
+    ready("sync")  # only links to put back, so nothing to ask
+    assert run(home) == "demo 1.1" and (home / ".zshrc").is_symlink()  # sync doesn't upgrade
+    ready.toml(SYNC.replace("[config", 'pin = "1.0"\n[config'))
+    ready("sync", "--yes")
+    assert run(home) == "demo 1.0"
 
 
 @pytest.mark.parametrize("command", ["upgrade", "rollback", "install", "uninstall", "hold"])
