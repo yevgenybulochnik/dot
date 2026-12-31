@@ -71,3 +71,11 @@ def test_only_system_packages(apt, home):
     out = apt("install", "lib", "odd", "--system", "--yes", code=1)
     assert "Plan\n  skip     odd" in out and "install odd with your package manager" in out
     assert "warning: that finished, but dot still can't find lib" in out and "Not installed: lib, odd" in out
+
+
+def test_root_needs_no_sudo(apt, home, monkeypatch):
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    (home / "fake/sudo").unlink()
+    assert "✗ missing  apt install extra" in apt("status")
+    out = apt("install", "extra", "--system", "--yes")
+    assert out.startswith("System packages\n  apt install -y extra\n")

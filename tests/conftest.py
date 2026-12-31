@@ -19,6 +19,7 @@ def home(tmp_path, monkeypatch) -> Path:
     monkeypatch.setenv("PATH", f"{home}/.local/bin:/usr/bin:/bin")
     monkeypatch.setattr(net, "GITHUB", "http://127.0.0.1:9")  # nor the real GitHub, unless a test sets up its own
     monkeypatch.setattr(net, "GITHUB_API", "http://127.0.0.1:9")
+    monkeypatch.setattr("os.geteuid", lambda: 1000)
     monkeypatch.setattr(system, "OS", "linux")
     monkeypatch.setattr(system, "ARCH", "x86_64")
     monkeypatch.setattr(net, "PYPI", "http://127.0.0.1:9")
