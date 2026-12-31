@@ -1,0 +1,78 @@
+"""A small GitHub on localhost: releases/latest, the releases API and downloads."""
+
+import io
+import json
+import tarfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
+
+
+def program(says: str, code: int = 0) -> bytes:
+    """A program that prints its version."""
+    return f'#!/bin/sh\necho "{says}"\nexit {code}\n'.encode()
+
+
+def tar(files: dict[str, bytes], mode: int = 0o755) -> bytes:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as archive:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), mode
+            archive.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.releases: dict[tuple[str, str], dict[str, bytes]] = {}  # (repo, tag) -> file name -> contents
+        self.latest: dict[str, str] = {}
+        github = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                code, headers, body = github.answer(unquote(self.path))
+                self.send_response(code)
+                for name, value in {**headers, "Content-Length": str(len(body))}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                if self.command == "GET":
+                    self.wfile.write(body)
+
+            do_HEAD = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
+
+    def release(self, repo: str, tag: str, files: dict[str, bytes]) -> None:
+        self.releases[repo, tag] = files
+        self.latest[repo] = tag
+
+    def answer(self, path: str) -> tuple[int, dict[str, str], bytes]:
+        parts = path.strip("/").split("/")
+        if parts[0] == "api":
+            repo, tag = "/".join(parts[2:4]), "/".join(parts[6:])
+            if (repo, tag) not in self.releases:
+                return 404, {}, b"{}"
+            assets = [
+                {
+                    "name": name,
+                    "browser_download_url": f"{self.url}/get/{repo}/{tag}/{name}",
+                    "size": len(data),
+                }
+                for name, data in self.releases[repo, tag].items()
+            ]
+            return 200, {}, json.dumps({"assets": assets}).encode()
+        if parts[0] == "get":  # like GitHub, which redirects downloads to its storage
+            return 302, {"Location": path.replace("/get/", "/storage/")}, b""
+        if parts[0] == "storage":
+            data = self.releases["/".join(parts[1:3]), "/".join(parts[3:-1])][parts[-1]]
+            return 200, {}, data
+        repo = "/".join(parts[:2])
+        if repo not in self.latest:
+            return 404, {}, b""
+        return 302, {"Location": f"{self.url}/{repo}/releases/tag/{self.latest[repo]}"}, b""

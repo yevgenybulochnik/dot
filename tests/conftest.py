@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from fake_github import FakeGitHub
 
 from dot import net, system
 from dot.cli import main
@@ -12,9 +13,10 @@ def home(tmp_path, monkeypatch) -> Path:
     """An empty home folder: no test can reach the real one."""
     home = tmp_path / "home"
     home.mkdir()
-    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "DOT_DIR"):
+    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_BIN_HOME", "DOT_DIR"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", f"{home}/.local/bin:/usr/bin:/bin")
     monkeypatch.setattr(net, "GITHUB", "http://127.0.0.1:9")  # nor the real GitHub, unless a test sets up its own
     monkeypatch.setattr(net, "GITHUB_API", "http://127.0.0.1:9")
     monkeypatch.setattr(system, "OS", "linux")
@@ -59,3 +61,13 @@ def dot(home, capsys) -> Dot:
     dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n')
     dot("init", str(dot.folder))
     return dot
+
+
+@pytest.fixture
+def github(monkeypatch):
+    github = FakeGitHub()
+    monkeypatch.setattr(net, "GITHUB", github.url)
+    monkeypatch.setattr(net, "GITHUB_API", f"{github.url}/api")
+    yield github
+    github.server.shutdown()
+    github.server.server_close()
