@@ -108,7 +108,9 @@ def test_install_upgrade_and_roll_back(ready, tui, home, github, capsys, size):
         assert "on disk already" in await s.review("b")
         await s.go()
         await s.back()
-        assert run(home) == "demo 1.1" and "held" in s.rows()["demo"]
+        assert run(home) == "demo 1.1" and "held" in s.rows()["demo"] and "H lets it go" in s.detail
+        await s.press("H")
+        assert "Can upgrade again: demo" in s.messages and "↑ upgrade" in s.rows()["demo"]
 
     capsys.readouterr()
     tui(steps, size)
@@ -155,6 +157,8 @@ def test_what_dot_did_not_install(dot, tui, home, github):
 
     async def steps(s: Screen) -> None:
         assert "system" in s.rows()["sh"] and "nope-dev" in s.rows()["nope"]
+        await s.press("H")
+        assert "not installed by dot: sh" in s.messages
         await s.press("j")
         assert "sudo apt install nope-dev" in await s.review("i")
 
