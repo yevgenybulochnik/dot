@@ -100,6 +100,16 @@ def test_versions_and_outdated(ready, home, github):
     assert run(home) == "demo 1.2"
 
 
+def test_changing_the_pin_changes_the_version(ready, home):
+    ready.toml(DEMO + 'pin = "1.0"\n')
+    ready("install", "demo", "--yes")
+    assert run(home) == "demo 1.0" and "pinned" in row(ready, "demo")
+    ready.toml(DEMO + 'pin = "1.1"\n')
+    assert "! changed" in row(ready, "demo")
+    ready("install", "demo", "--yes")
+    assert run(home) == "demo 1.1"
+
+
 def test_a_program_already_there_is_put_back(ready, home):
     mine = home / ".local/bin/demo"
     mine.parent.mkdir(parents=True)
