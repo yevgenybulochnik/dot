@@ -40,7 +40,7 @@ def test_upgrade_needs_a_fresh_check(ready, home, github):
     assert run(home) == "demo 1.1"
 
 
-def test_rollback_uses_the_version_on_disk(ready, home, github):
+def test_rollback_uses_the_version_on_disk_and_holds_it(ready, home, github, paths):
     ready("install", "demo", "--yes")
     assert "dot has only had 1.1" in ready("rollback", "demo", "--yes", code=1)
     github.release("me/demo", "v1.2", demo("1.2"))
@@ -48,10 +48,13 @@ def test_rollback_uses_the_version_on_disk(ready, home, github):
     downloads = github.asked("/storage")
 
     out = ready("rollback", "demo", "--yes")
-    assert "demo 1.2 -> 1.1  on disk already" in out
+    assert "demo 1.2 -> 1.1  on disk already" in out and "held at 1.1" in out
+    assert run(home) == "demo 1.1"
+    assert "held" in row(ready, "demo") and 'hold = { "demo" = "1.1" }' in paths.profile.read_text()
+    assert "held at 1.1: dot unhold demo lets it upgrade" in ready("upgrade", "--all", "--yes")
     assert run(home) == "demo 1.1"
 
-    ready("rollback", "demo", "--yes")  # and forward again
+    assert "no longer held" in ready("rollback", "demo", "--yes")  # and forward again
     assert run(home) == "demo 1.2" and "✓ latest" in row(ready, "demo")
     assert github.asked("/storage") == downloads
 
@@ -77,6 +80,12 @@ def test_hold_and_unhold(ready, home, github, paths):
     ready("hold", "demo")
     ready("uninstall", "demo", "--yes")
     assert "hold = {}" in paths.profile.read_text()
+
+
+def test_choosing_the_latest_version_lets_go_of_a_hold(ready):
+    assert "held at 1.0" in ready("install", "demo@1.0", "--yes")
+    assert "no longer held" in ready("install", "demo@1.1", "--yes")
+    assert "held" not in ready("install", "demo@1.1", "--yes")
 
 
 SYNC = DEMO + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'

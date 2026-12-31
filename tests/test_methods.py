@@ -140,7 +140,7 @@ def test_git_release_tags(dot, home, repo):
     assert "1.1        1.1     ✓ latest" in row(dot, "nvm")
     (folder / "node").write_text("installed by nvm\n")
     dot("install", "nvm@1.0", "--yes")
-    assert "1.0        1.1     ↑ upgrade" in row(dot, "nvm")
+    assert "1.0        1.1     held" in row(dot, "nvm")
     repo.commit("three", "v1.2")
     dot("install", "nvm@v1.2", "--yes")  # a tag made since the clone
     assert (folder / "file").read_text() == "three" and (folder / "node").exists()
@@ -231,9 +231,11 @@ def test_go(dot, home, github):
 
 def test_uv_upgrade_and_rollback(uv, home, github):
     uv("install", "lint@1.4", "--yes")
+    assert "held at 1.4" in uv("upgrade", "lint")
+    uv("unhold", "lint")
     assert "lint 1.4 -> 1.5  uv tool install lint@latest" in uv("upgrade", "--all", "--yes")
     assert "lint 1.5 -> 1.4  uv tool install lint==1.4" in uv("rollback", "lint", "--yes")
-    assert "1.4        1.5     ↑ upgrade" in row(uv, "lint")
+    assert "1.4        1.5     held" in row(uv, "lint")
 
 
 def test_git_upgrade_and_rollback(dot, home, repo, github):

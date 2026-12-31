@@ -52,13 +52,15 @@ def test_versions_and_outdated(ready, home, github):
     assert "hasn't installed any tools" in ready("outdated")
     ready("install", "demo@v1.0", "--yes")  # v1.0 and 1.0 are the same version
     assert run(home) == "demo 1.0"
+    assert "Held, though there is a newer version: demo 1.0" in ready("outdated")
+    ready("unhold", "demo")
     assert "↑ upgrade" in row(ready, "demo")
     assert "demo  1.0        1.1     ↑ upgrade" in ready("outdated")
     assert "demo 1.0 -> 1.1" in ready("install", "demo@1.1", "--yes")
     assert run(home) == "demo 1.1"
-    assert "up to date" in ready("outdated")
+    assert "Nothing to upgrade" in ready("outdated")
     github.release("me/demo", "v1.2", demo("1.2"))
-    assert "up to date" in ready("outdated")  # checked a moment ago
+    assert "Nothing to upgrade" in ready("outdated")  # checked a moment ago
     assert "1.2" in ready("outdated", "--refresh")
     ready("install", "demo@1.2", "--yes")
     assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.1", "1.2", "current"]
@@ -195,6 +197,8 @@ def test_a_program_that_does_not_run_is_reported(dot, home, github):
 
 def test_offline(ready, home, github):
     ready("install", "demo@1.0", "--yes")
+    ready("unhold", "demo")
+    (home / ".cache/dot/latest.json").unlink()
     assert "? unknown" in row(ready, "demo", "--offline")
     ready("status")
     github.server.shutdown()
