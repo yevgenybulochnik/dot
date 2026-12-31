@@ -87,7 +87,7 @@ def tui(paths):
 
 
 @pytest.mark.parametrize("size", [(110, 34), (44, 20)])
-def test_install_and_upgrade(ready, tui, home, github, capsys, size):
+def test_install_upgrade_and_roll_back(ready, tui, home, github, capsys, size):
     async def steps(s: Screen) -> None:
         assert "- | 1.1 | ✗ missing" in s.rows()["demo"] and "not installed" in s.detail
         assert "install  demo 1.1" in await s.review("i")
@@ -103,7 +103,12 @@ def test_install_and_upgrade(ready, tui, home, github, capsys, size):
         assert "upgrade  demo 1.1 -> 1.2" in await s.review("U", "i")
         await s.go()
         await s.back()
-        assert run(home) == "demo 1.2" and "✓ latest" in s.rows()["demo"]
+        assert "1.1: b goes back to it" in s.detail
+
+        assert "on disk already" in await s.review("b")
+        await s.go()
+        await s.back()
+        assert run(home) == "demo 1.1" and "held" in s.rows()["demo"]
 
     capsys.readouterr()
     tui(steps, size)
@@ -135,6 +140,8 @@ def test_nothing_to_change(ready, tui):
         assert "1.1 is the latest version" in await s.review("i")
         await s.press("enter")
         assert isinstance(s.app.screen, ReviewScreen)  # there's nothing to go ahead with
+        await s.back()
+        assert "dot has only had 1.1" in await s.review("b")
         await s.back()
         await s.press("U")
         assert "Nothing to upgrade" in s.messages
