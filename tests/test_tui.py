@@ -554,3 +554,25 @@ def test_choosing_a_version(ready, tui, home):
 
     tui(steps)
     assert run(home) == "demo 1.0"
+
+
+def test_versions_that_cannot_be_listed(ready, tui, github):
+    ready.toml('[tool.sh]\nmethod = "system"\n' + DEMO)
+
+    async def steps(s: Screen) -> None:
+        await s.press("v")
+        await s.until(lambda: "sh comes from your package manager" in s.messages and s.app.screen is s.main)
+        await s.press("j")
+        await s.versions()
+        github.fail = 403
+        await s.press("r")
+        await s.until(lambda: "this is the list from before: GitHub's request limit is used up" in s.messages)
+        assert list(s.rows("versions")) == ["1.1", "1.0"]
+        github.fail = None
+        github.release("me/demo", "v1.2", {})
+        await s.press("r")
+        await s.until(lambda: list(s.rows("versions")) == ["1.2", "1.1", "1.0"])
+        await s.press("escape", "l", "v")  # configs have no versions
+        assert s.app.screen is s.main
+
+    tui(steps)
