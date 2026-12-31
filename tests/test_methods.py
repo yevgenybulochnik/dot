@@ -1,6 +1,7 @@
 """Tools that aren't GitHub releases: uv tools."""
 
 import os
+import subprocess
 
 import pytest
 
@@ -66,3 +67,11 @@ def test_uv_errors_are_shown_and_change_nothing(uv, home, github):
     assert "~/.local/bin/lint is there already and uv won't replace it" in uv("install", "lint", "--yes", code=1)
     del github.pypi["lint"]
     assert "PyPI has no package lint" in uv("status", "--refresh")
+
+
+def test_tool_uv_already_has_is_adopted(uv, home):
+    subprocess.run([home / "fake/uv", "tool", "install", "--quiet", "lint==1.2"], check=True)
+    assert "uv      installed with uv" in row(uv, "lint")
+    assert "adopt" in uv("install", "lint")  # nothing changes, so nothing to ask
+    assert "tool install" not in (home / "uv-log").read_text().split("lint==1.2")[1]
+    assert "1.2        1.5     ↑ upgrade" in row(uv, "lint")
