@@ -1,7 +1,7 @@
 import os
 
 import pytest
-from fake_github import program, tar
+from fake_github import program, tar, zipped
 
 from dot import system
 
@@ -95,6 +95,40 @@ def test_uninstall_works_without_the_catalog(ready, home):
     (ready.folder / "dot.toml").unlink()
     ready("uninstall", "demo", "--yes")
     assert not os.path.lexists(home / ".local/bin/demo")
+
+
+@pytest.mark.parametrize(
+    ("files", "extra", "message"),
+    [
+        ({"x-linux": b""}, "", "no file matches demo-linux-x86_64* in me/demo 1"),
+        ({"demo-linux-x86_64.zip": b"", "demo-linux-x86_64.tgz": b""}, "", "2 files match"),
+        ({"demo-linux-x86_64.zip": b"junk"}, "", "can't unpack demo-linux-x86_64.zip"),
+        ({"demo-linux-x86_64.tgz": tar({"d/bin/demo": b""})}, "", "has no demo, so change its bin in dot.toml"),
+        ({"demo-linux-x86_64.tgz": tar({"../demo": b""})}, "", "can't unpack"),
+    ],
+)
+def test_files_that_do_not_fit_are_explained(dot, home, github, files, extra, message):
+    github.release("me/demo", "v1", files)
+    dot.toml('[tool.demo]\nrepo = "me/demo"\nasset = "demo-{os}-{arch}*"\n')
+    out = dot("install", "demo", "--yes", code=1)
+    assert message in out
+    assert not os.path.lexists(home / ".local/bin/demo")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"demo-linux-x86_64": program("demo 1")},
+        {"demo-linux-x86_64.zip": zipped({"demo": program("demo 1")})},  # a zip needn't say it's a program
+        {"demo-linux-x86_64.tar.gz": tar({"demo": program("demo 1")}, mode=0o644)},
+        {"demo-linux-x86_64.tar.gz": tar({"demo": program("demo 1")}), "demo-linux-x86_64.deb": b""},
+    ],
+)
+def test_ways_to_pack_a_program(dot, home, github, files):
+    github.release("me/demo", "v1", files)
+    dot.toml('[tool.demo]\nrepo = "me/demo"\nasset = "demo-{os}-{arch}*"\n')
+    dot("install", "demo", "--yes")
+    assert run(home) == "demo 1"
 
 
 def test_offline(ready, home, github):
