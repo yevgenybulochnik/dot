@@ -213,6 +213,11 @@ class VimLog(RichLog):
 # --- reviewing and running a change -----------------------------------------------
 
 
+def back(action: str, label: str) -> list[Binding]:
+    """q leaves a screen, and only quits from the list. escape does the same, without a place in the footer."""
+    return [Binding("q", action, label, priority=True), Binding("escape", action, label, priority=True, show=False)]
+
+
 class ReviewScreen(Screen[str]):
     """What will happen, before anything does. The answer is go, packages (install those first) or nothing."""
 
@@ -221,7 +226,7 @@ class ReviewScreen(Screen[str]):
         Binding("enter", "go_without", "Go ahead without them", priority=True),
         Binding("S,shift+s", "packages_first", "Go ahead with them", priority=True),
         Binding("S,shift+s", "packages_only", "Install them", priority=True),
-        Binding("escape", "dismiss('')", "Back", priority=True),
+        *back("dismiss('')", "Back"),
     ]
 
     def __init__(self, change: Change, problem: str = ""):
@@ -268,8 +273,9 @@ class RunScreen(Screen[None]):
     """A row for each tool or config, and what the commands would print."""
 
     BINDINGS = [
-        Binding("enter,escape", "close", "Back to the list", priority=True),
-        Binding("escape", "stop", "Stop after this one", priority=True),
+        Binding("enter", "close", "Back to the list", priority=True, show=False),
+        *back("close", "Back to the list"),
+        *back("stop", "Stop after this one"),
     ]
     AUTO_FOCUS = "#log"  # so j and k scroll it
 
@@ -335,7 +341,7 @@ class VersionsScreen(Screen[str]):
     BINDINGS = [
         Binding("enter", "choose", "Install", priority=True),
         Binding("r", "refresh", "Refresh"),
-        Binding("escape", "dismiss('')", "Back", priority=True),
+        *back("dismiss('')", "Back"),
     ]
 
     def __init__(self, tool: Tool, session: Session):
@@ -816,7 +822,7 @@ class DotApp(App[None]):
 
     async def action_quit(self) -> None:
         if self.is_working:
-            self.notify("Still working. Escape stops after this one, and then you can quit.", severity="warning")
+            self.notify("Still working. q stops after this one, and then you can quit.", severity="warning")
         else:
             self.exit()
 

@@ -29,7 +29,7 @@ dot uninstall nvim
 
 ### Interface
 
-`dot` on its own opens a list of your tools, with a second tab for configs. Every change shows its plan first: `enter` goes ahead and `escape` goes back.
+`dot` on its own opens a list of your tools, with a second tab for configs. Every change shows its plan first: `enter` goes ahead and `q` goes back.
 
 | Key | What it does |
 | --- | --- |
@@ -44,9 +44,9 @@ dot uninstall nvim
 | `U` | Select everything with an upgrade |
 | `u` / `m` | Show only upgrades / only what's missing |
 | `s` / `r` | Sync / check for new versions now |
-| `?` / `q` | List all keys / quit |
+| `?` / `q` | List all keys / go back a screen, or quit from the list |
 
-While it's installing, `escape` stops after the current tool.
+While it's installing, `q` stops after the current tool. `escape` works like `q`, except that it never quits.
 
 If something needs system packages, `S` in the review installs them first. The interface makes way for the terminal, so `sudo` can ask for your password there, and comes back when `apt` or `brew` is done. `enter` goes ahead without them.
 
