@@ -1,4 +1,8 @@
-"""What dot remembers: state.json (what it linked) and profile.toml (what this machine uses)."""
+"""What dot remembers: state.json (what it linked) and profile.toml (what this machine uses).
+
+A file that can't be read is an error, never an empty one: saving over it would lose
+the record of what dot linked and where it moved the files that were there before.
+"""
 
 import fcntl
 import json
@@ -57,8 +61,13 @@ def load_state(paths: Paths) -> State:
     try:
         configs = json.loads(file.read_text())["configs"]
         return State({name: [_record(r) for r in config["links"]] for name, config in configs.items()})
-    except OSError, ValueError, KeyError, TypeError, AttributeError:
+    except FileNotFoundError:
         return State()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise DotError(
+            f"can't read {paths.tilde(file)}, dot's record of its links ({type(e).__name__}: {e}). "
+            "Repair it, or move it away to start a new one."
+        ) from None
 
 
 def _record(data: dict) -> Record:
@@ -82,14 +91,23 @@ def load_profile(paths: Paths) -> Profile:
     file = paths.profile
     try:
         data = tomllib.loads(file.read_text())
-    except OSError, ValueError:
+    except FileNotFoundError:
         return Profile()
-    return Profile(data.get("dotfiles"), data.get("configs", []))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise DotError(f"can't read {paths.tilde(file)}: {e}") from None
+    if unknown := sorted(set(data) - {"dotfiles", "configs"}):
+        raise DotError(f"{paths.tilde(file)} has an unknown setting: {', '.join(unknown)}")
+    profile = Profile(data.get("dotfiles"), data.get("configs", []))
+    if not isinstance(profile.dotfiles, str | None):
+        raise DotError(f"{paths.tilde(file)}: dotfiles must be a path in quotes")
+    if not isinstance(profile.configs, list) or not all(isinstance(c, str) for c in profile.configs):
+        raise DotError(f"{paths.tilde(file)}: configs must be a list of names in quotes")
+    return profile
 
 
 def save_profile(profile: Profile, paths: Paths) -> None:
     def quoted(value: str) -> str:
-        return f'"{value}"'
+        return json.dumps(value, ensure_ascii=False)
 
     lines = ["# What this machine uses, written by dot."]
     if profile.dotfiles:
