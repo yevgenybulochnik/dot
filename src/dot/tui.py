@@ -25,7 +25,7 @@ from dot import planning
 from dot.catalog import Tool
 from dot.configs import ConfigStatus, config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
-from dot.history import history
+from dot.history import FROM_BEFORE, history
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
 from dot.methods.base import Installed
@@ -334,6 +334,7 @@ class VersionsScreen(Screen[str]):
 
     BINDINGS = [
         Binding("enter", "choose", "Install", priority=True),
+        Binding("r", "refresh", "Refresh"),
         Binding("escape", "dismiss('')", "Back", priority=True),
     ]
 
@@ -348,13 +349,20 @@ class VersionsScreen(Screen[str]):
 
     def on_mount(self) -> None:
         self.query_one(DataTable).add_columns("Version", "Released", "Status")
-        self.sub_title = f"{self.tool.name}: looking up its versions…"
         self.load()
 
     @work(exclusive=True)
-    async def load(self) -> None:
-        found = await in_thread(lambda: history(self.tool, self.session))
-        table = self.query_one(DataTable)
+    async def load(self, refresh: bool = False) -> None:
+        self.sub_title = f"{self.tool.name}: looking up its versions…"
+        try:
+            found = await in_thread(lambda: history(self.tool, self.session, refresh))
+        except (DotError, OSError) as e:
+            self.notify(str(e), severity="warning")
+            self.dismiss("")
+            return
+        if found.error:
+            self.notify(f"{FROM_BEFORE}: {found.error}", severity="warning")
+        table = self.query_one(DataTable).clear()
         for release in found.releases:
             style = "green" if release.status.startswith("✓") else "cyan" if release.status == "latest" else "dim"
             table.add_row(release.version, release.date or "-", Text(release.status, style=style), key=release.version)
@@ -362,6 +370,9 @@ class VersionsScreen(Screen[str]):
         table.move_cursor(row=installed[0] if installed else 0)
         count, checked = plural(len(found.releases), "version"), since(time.time() - found.checked)
         self.sub_title = f"{self.tool.name}: {count} · checked {checked}"
+
+    def action_refresh(self) -> None:
+        self.load(refresh=True)
 
     def action_choose(self) -> None:
         table = self.query_one(DataTable)

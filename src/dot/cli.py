@@ -11,7 +11,7 @@ from dot import planning
 from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
 from dot.configs import config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
-from dot.history import history
+from dot.history import FROM_BEFORE, history
 from dot.latest import latest_versions
 from dot.output import BOLD, DIM, GREEN, paint, plural, print_table, say, since, warn
 from dot.paths import Paths
@@ -149,7 +149,7 @@ def cmd_versions(args: argparse.Namespace, paths: Paths) -> int:
     check_tools([args.name], session.catalog)
     found = history(session.catalog.tools[args.name], session, refresh=args.refresh)
     if found.error:
-        warn(f"this is the list from before: {found.error}")
+        warn(f"{FROM_BEFORE}: {found.error}")
     shown = [r for i, r in enumerate(found.releases) if args.all or i < RECENT or r.status]
     print_table(["VERSION", "RELEASED", "STATUS"], [[r.version, r.date or "-", r.status, ""] for r in shown], 2)
     summary = f"{plural(len(found.releases), 'version')}, checked {since(time.time() - found.checked)}."

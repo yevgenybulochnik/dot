@@ -15,6 +15,8 @@ from dot.tools import detect_all
 
 MAX_AGE = 7 * 24 * 3600  # seconds, unless there's a newer version before that
 
+FROM_BEFORE = "this is the list from before"  # when it couldn't be updated, followed by why
+
 
 @dataclass
 class Release:
