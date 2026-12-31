@@ -30,7 +30,7 @@ class Step:
     version: str
     detail: str  # for the plan
     exact: bool = True  # this version was asked for, not just the latest
-    asset: Asset | None = None  # releases: the file to download
+    asset: Asset | None = None  # releases: the file to download, unless the version is on disk already
     clone: bool = False  # git: start a new checkout instead of using the one there
 
 
@@ -72,6 +72,10 @@ class Method:
     def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
         """Check that this version can be installed. latest is its tag when it's simply the latest one."""
         raise NotImplementedError
+
+    def prepare_previous(self, tool: Tool, version: str, record: ToolRecord, paths: Paths) -> Step:
+        """The same, for a version dot had installed before."""
+        return self.prepare(tool, version, None, record, paths)
 
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
         """Returns the version that was really installed."""

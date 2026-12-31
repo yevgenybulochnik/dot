@@ -103,7 +103,8 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
 class ToolPlan:
     tool: Tool
     asked: bool  # named by the user, not only required by something else
-    # install, upgrade, relink, adopt (uv has it: only remember it), keep, skip (dot can't install it) or error
+    # install, upgrade, rollback, relink, adopt (uv has it: only remember it), keep,
+    # skip (dot can't install it) or error
     action: str = "keep"
     version: str | None = None
     old_version: str | None = None  # the version dot replaces
@@ -113,7 +114,7 @@ class ToolPlan:
 
     @property
     def installs(self) -> bool:
-        return self.action in ("install", "upgrade")
+        return self.action in ("install", "upgrade", "rollback")
 
     @property
     def changes(self) -> bool:
@@ -151,6 +152,12 @@ def plan_upgrades(
         _plan_upgrade(plan, installed[name], latest.get(name, Latest()), state, paths)
 
     return _make_plans([ToolPlan(tool, asked) for tool in tools], fill, state, paths)
+
+
+def plan_rollbacks(tools: list[Tool], state: State, paths: Paths) -> list[ToolPlan]:
+    return _make_plans(
+        [ToolPlan(tool, True) for tool in tools], lambda p: _plan_rollback(p, state, paths), state, paths
+    )
 
 
 def _make_plans(plans: list[ToolPlan], fill: Callable[[ToolPlan], None], state: State, paths: Paths) -> list[ToolPlan]:
@@ -258,12 +265,31 @@ def _plan_upgrade(plan: ToolPlan, installed: Installed, latest: Latest, state: S
         plan.old_version = installed.version
 
 
+def _plan_rollback(plan: ToolPlan, state: State, paths: Paths) -> None:
+    tool, method, record = plan.tool, METHODS[plan.tool.method], state.tools.get(plan.tool.name)
+    if not record:
+        raise DotError("dot didn't install it")
+    if problem := _changed_method(tool, record):
+        raise DotError(problem)
+    if tool.pin:
+        raise DotError(f"dot.toml pins it to {tool.pin}: change the pin instead")
+    if tool.method == "git" and tool.url:
+        raise DotError(f"it follows {tool.url}, which has no versions to go back to")
+    if not record.previous:
+        raise DotError(f"dot has only had {record.version}: dot install {tool.name}@VERSION installs any version")
+    plan.step = method.prepare_previous(tool, record.previous, record, paths)
+    plan.action, plan.version, plan.note = "rollback", record.previous, plan.step.detail
+    plan.old_version = method.installed(tool, record, paths) or record.version
+
+
 def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None:
     tool, method = plan.tool, METHODS[plan.tool.method]
     if plan.installs:
         plan.version = method.install(tool, plan.step, backups, paths)
     record = state.tools.setdefault(tool.name, method.record(tool, plan.version))
     record.version = plan.version
+    if plan.old_version and plan.old_version != plan.version:
+        record.previous = plan.old_version
     links, owners, me = [], state.owners(), f"tool {tool.name}"
     for link in method.all_links(tool, paths):
         if owners.get(link.path, me) == me:

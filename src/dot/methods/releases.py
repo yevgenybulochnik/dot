@@ -65,8 +65,16 @@ class Release(Method):
         warning = "" if asset.sha256 else ", no checksum to check it against"
         return Step(version, f"{asset.name}{size}{warning}", exact=not latest, asset=asset)
 
+    def prepare_previous(self, tool: Tool, version: str, record: ToolRecord, paths: Paths) -> Step:
+        if has_files(tool, version, paths):
+            return Step(version, "on disk already")
+        return super().prepare_previous(tool, version, record, paths)
+
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
-        download_and_unpack(tool, step.version, step.asset, paths)
+        if step.asset:
+            download_and_unpack(tool, step.version, step.asset, paths)
+        else:
+            use_version(tool.name, step.version, paths)
         return step.version
 
     def command_links(self, tool: Tool, paths: Paths) -> list[Link]:
@@ -160,13 +168,13 @@ def check_version(version: str) -> None:
 
 def is_complete(tool: Tool, version: str, paths: Paths) -> bool:
     """Whether this version is the one in use and its commands are there."""
-    folder = folder_of(tool.name, paths)
-    current = folder / "current"
-    return (
-        current.is_symlink()
-        and os.readlink(current) == version
-        and all((folder / version / file).is_file() for file in tool.bins.values())
-    )
+    current = folder_of(tool.name, paths) / "current"
+    return current.is_symlink() and os.readlink(current) == version and has_files(tool, version, paths)
+
+
+def has_files(tool: Tool, version: str, paths: Paths) -> bool:
+    folder = folder_of(tool.name, paths) / version
+    return all((folder / file).is_file() for file in tool.bins.values())
 
 
 def download_and_unpack(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:

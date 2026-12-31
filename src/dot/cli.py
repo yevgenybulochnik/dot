@@ -21,6 +21,7 @@ from dot.tools import (
     ToolPlan,
     detect_all,
     plan_installs,
+    plan_rollbacks,
     plan_upgrades,
     tool_status,
     uninstall,
@@ -222,6 +223,15 @@ def cmd_upgrade(args: argparse.Namespace, paths: Paths) -> int:
         return code if shown else 0
 
 
+def cmd_rollback(args: argparse.Namespace, paths: Paths) -> int:
+    with locked(paths):
+        session = open_session(paths)
+        check_tools(args.names, session.catalog)
+        tools = [session.catalog.tools[name] for name in dict.fromkeys(args.names)]
+        plans = Plans(tools=plan_rollbacks(tools, session.state, paths))
+        return run_plans(plans, session, args.yes, not_done="Not rolled back")
+
+
 def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
     try:
         catalog = open_catalog(paths)
@@ -350,6 +360,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="*", metavar="TOOL")
     p.add_argument("--all", action="store_true", help="every tool with a newer version")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before upgrading")
+    p = add("rollback", cmd_rollback, "go back to the version a tool had before")
+    p.add_argument("names", nargs="+", metavar="TOOL")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing them")

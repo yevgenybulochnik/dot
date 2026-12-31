@@ -108,7 +108,7 @@ def show_plans(plans: Plans, paths: Paths) -> None:
 
 # --- doing it ---------------------------------------------------------------------
 
-DOING = {"install": "installing", "upgrade": "upgrading"}
+DOING = {"install": "installing", "upgrade": "upgrading", "rollback": "rolling back"}
 
 
 def carry_out_plans(plans: Plans, session: Session) -> Result:
@@ -122,7 +122,8 @@ def carry_out_plans(plans: Plans, session: Session) -> Result:
     for plan in plans.tools:
         if not plan.changes:
             continue
-        say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {plan.version}", BOLD))
+        to = "to " if plan.action == "rollback" else ""
+        say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {to}{plan.version}", BOLD))
         try:
             carry_out(plan, state, backups, paths)
         except (DotError, OSError) as e:
