@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from dot.catalog import load_catalog
@@ -13,6 +15,19 @@ def load(tmp_path, paths):
     return load
 
 
+def test_example_loads(paths):
+    catalog = load_catalog(Path(__file__).parent.parent / "example", paths)
+    assert {"nvim", "agents"} <= set(catalog.configs)
+    assert {"nvim", "ripgrep"} <= set(catalog.tools)
+
+
+def test_link_forms(load, home):
+    links = load('[config.a.links]\nx = "~/x"\n"s/*" = ["{config}/s", "{data}/s"]\n').configs["a"].links
+    assert (links[0].source, links[0].each, links[0].destinations) == ("x", False, (home / "x",))
+    assert (links[1].source, links[1].each) == ("s", True)
+    assert links[1].destinations == (home / ".config/s", home / ".local/share/s")
+
+
 @pytest.mark.parametrize(
     ("text", "message"),
     [
@@ -23,8 +38,10 @@ def load(tmp_path, paths):
         ('[config.a]\nlink = { x = "~/x" }\n', "did you mean links?"),
         ('[config.a]\nlinks = { x = "x" }\n', "must start with ~/"),
         ('[config.a]\nlinks = { x = "~other/x" }\n', "must start with ~/"),
-        ("[config.a]\nlinks = { x = 1 }\n", "must link to a path"),
+        ("[config.a]\nlinks = { x = [] }\n", "a list of paths"),
         ('[config.a.links]\ninit.lua = "~/x"\n', "in quotes"),
+        ('[config.a]\nlinks = { "*.md" = "~/x" }\n', r"can only use \*"),
+        ('[config.a]\nlinks = { "a/*/b" = "~/x" }\n', r"can only use \*"),
         ('[config.a]\nlinks = { "../x" = "~/x" }\n', "inside the dotfiles folder"),
         ('[config.a]\nlinks = { "/x" = "~/x" }\n', "inside the dotfiles folder"),
         ('[config.a]\nlinks = { x = "~/x" }\nrequires = ["nope"]\n', "requires nope"),

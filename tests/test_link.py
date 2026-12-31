@@ -2,6 +2,12 @@ import os
 
 from dot import links as links_module
 
+AGENTS = """
+[config.agents.links]
+"agents/AGENTS.md" = ["~/.claude/CLAUDE.md", "{config}/opencode/AGENTS.md", "~/.pi/agent/AGENTS.md"]
+"agents/skills/*" = ["~/.claude/skills", "~/.agents/skills"]
+"""
+
 
 def state_of(dot, name: str) -> str:
     """A config's line in dot status."""
@@ -83,3 +89,46 @@ def test_config_gone_from_the_catalog_can_be_unlinked(dot, home):
     (dot.folder / "dot.toml").unlink()
     dot("unlink", "zsh", "--yes")
     assert not links_module.occupied(home / ".zshrc")
+
+
+def test_agents(dot, home):
+    dot.files("agents/AGENTS.md", "agents/skills/one/SKILL.md", "agents/skills/.DS_Store")
+    dot.toml(AGENTS)
+    theirs = home / ".claude/skills/rex/SKILL.md"
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text("not dot's\n")
+    dot("link", "agents")
+    for path in (".claude/CLAUDE.md", ".config/opencode/AGENTS.md", ".pi/agent/AGENTS.md"):
+        assert (home / path).readlink() == dot.folder / "agents/AGENTS.md"
+    assert sorted(p.name for p in (home / ".claude/skills").iterdir()) == ["one", "rex"]
+    assert (home / ".agents/skills/one").readlink() == dot.folder / "agents/skills/one"
+    assert "~/.agents/skills/one -> agents/skills/one  linked" in dot("status", "agents")
+
+    dot.files("agents/skills/two/SKILL.md")  # a new skill
+    assert "! changed" in state_of(dot, "agents")
+    dot("link", "agents")
+    assert "✓ linked" in state_of(dot, "agents")
+    assert (home / ".claude/skills/two").is_symlink()
+
+    (dot.folder / "agents/skills/one/SKILL.md").unlink()  # and one that's gone
+    (dot.folder / "agents/skills/one").rmdir()
+    assert "! changed" in state_of(dot, "agents")
+    assert "removes ~/.claude/skills/one" in dot("link", "agents")
+    assert sorted(p.name for p in (home / ".claude/skills").iterdir()) == ["rex", "two"]
+
+    dot("unlink", "agents", "--yes")
+    assert theirs.read_text() == "not dot's\n"
+    assert list((home / ".agents/skills").iterdir()) == []
+
+
+def test_folder_link_can_become_a_link_per_item(dot, home):
+    dot.files("skills/one/SKILL.md")
+    (home / "s").mkdir()
+    (home / "s/mine").write_text("mine\n")
+    dot.toml('[config.s]\nlinks = { "skills" = "~/s" }\n')
+    dot("link", "s", "--yes")
+    dot.toml('[config.s]\nlinks = { "skills/*" = "~/s" }\n')
+    dot("link", "s")
+    assert (home / "s/mine").read_text() == "mine\n"  # put back, since ~/s is a real folder again
+    assert (home / "s/one").readlink() == dot.folder / "skills/one"
+    assert (dot.folder / "skills/one/SKILL.md").is_file()
