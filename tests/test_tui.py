@@ -12,6 +12,8 @@ from dot.errors import DotError
 from dot.state import load_profile, load_state, locked
 from dot.tui import DotApp, ReviewScreen, RunScreen, run_tui
 
+ZSH = '[config.zsh]\ndescription = "my shell"\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'
+
 
 class Screen:
     """Presses keys and reads what's shown."""
@@ -121,6 +123,33 @@ def test_install_upgrade_roll_back_and_uninstall(ready, tui, home, github, paths
     tui(steps, size)
     assert capsys.readouterr() == ("", "")  # all of it went to the interface
     assert load_state(paths).tools == {} and load_profile(paths).tools == []
+
+
+def test_configs(ready, tui, home):
+    ready.toml(DEMO + ZSH)
+    (home / ".zshrc").write_text("mine")
+
+    async def steps(s: Screen) -> None:
+        await s.press("tab")
+        assert "~/.zshrc will be moved aside; needs demo" in s.rows()["zsh"]
+        assert "a file is there" in s.detail and "demo ✗" in s.detail and "my shell" in s.detail
+        assert "Moved aside first" in await s.review("i")
+        assert "zsh needs tools that aren't installed: demo" in await s.go()
+        await s.back()
+        assert "✓ linked" in s.rows()["zsh"] and "puts back ~/.zshrc" in s.detail
+        assert "install  demo 1.1" in await s.review("n")
+        await s.go()
+        await s.back()
+        assert "demo ✓" in s.detail
+        await s.press("n")
+        assert "Everything zsh needs is installed" in s.messages
+        await s.review("x")
+        await s.go()
+        await s.back()
+        assert "- not linked" in s.rows()["zsh"]
+
+    tui(steps)
+    assert (home / ".zshrc").read_text() == "mine"
 
 
 def test_going_back_changes_nothing(ready, tui, paths, home):
