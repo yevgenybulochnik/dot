@@ -99,6 +99,30 @@ def test_a_mistake_in_dot_toml_keeps_the_list(ready, tui):
     tui(steps)
 
 
+def test_moving_around(dot, tui, github):
+    names = [f"t{i:02}" for i in range(40)]
+    dot.toml("".join(f'[tool.{name}]\nmethod = "system"\n' for name in names))
+
+    async def steps(s: Screen) -> None:
+        for key, row in (("j", 1), ("G", 39), ("k", 38), ("g", 0)):
+            await s.press(key)
+            assert s.main.current() == names[row], key
+        await s.press("ctrl+d")
+        assert int(s.main.current()[1:]) > 5
+        await s.press("m")
+        assert "showing missing" in s.main.sub_title and len(s.rows()) == 40
+        await s.press("u")
+        assert s.rows() == {} and "Nothing to upgrade" in s.detail
+        await s.press("u")
+        assert len(s.rows()) == 40
+        await s.press("question_mark")
+        assert s.main.query("HelpPanel")
+        await s.press("question_mark")
+        assert not s.main.query("HelpPanel")
+
+    tui(steps)
+
+
 def test_without_a_connection(ready, tui, github):
     github.server.shutdown()
     github.server.server_close()
