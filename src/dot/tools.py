@@ -140,6 +140,8 @@ def _plan(plan: ToolPlan, version: str | None, latest: Latest, state: State) -> 
         return
     tag = None
     if not target:
+        if not latest.version:
+            raise DotError(f"can't find the latest version: {latest.error or 'it has not been checked'}")
         target, tag = latest.version, latest.tag
     releases.check_version(target)
     plan.asset = releases.find_asset(tool, target, tag)

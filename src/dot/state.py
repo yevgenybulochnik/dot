@@ -6,7 +6,6 @@ the record of what dot linked and where it moved the files that were there befor
 
 import fcntl
 import json
-import os
 import tomllib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dot.errors import DotError
-from dot.paths import Paths
+from dot.paths import Paths, replace_file
 
 
 @dataclass
@@ -60,13 +59,6 @@ def locked(paths: Paths) -> Iterator[None]:
         yield
 
 
-def _replace(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}")
-    tmp.write_text(text)
-    os.replace(tmp, path)
-
-
 def load_state(paths: Paths) -> State:
     file = paths.state_file
     try:
@@ -105,7 +97,7 @@ def save_state(state: State, paths: Paths) -> None:
             for name, tool in state.tools.items()
         },
     }
-    _replace(paths.state_file, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    replace_file(paths.state_file, json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 def load_profile(paths: Paths) -> Profile:
@@ -136,4 +128,4 @@ def save_profile(profile: Profile, paths: Paths) -> None:
         lines.append(f"dotfiles = {quoted(profile.dotfiles)}")
     for key, names in (("configs", profile.configs), ("tools", profile.tools)):
         lines.append(f"{key} = [{', '.join(quoted(name) for name in sorted(set(names)))}]")
-    _replace(paths.profile, "\n".join(lines) + "\n")
+    replace_file(paths.profile, "\n".join(lines) + "\n")

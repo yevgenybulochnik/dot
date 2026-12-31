@@ -93,7 +93,7 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     if tools:
         if configs:
             say()
-        rows, summary = tool_rows(tools, state, paths)
+        rows, summary = tool_rows(tools, state, paths, args)
         print_table(TOOL_HEADER, rows, 3)
         say(paint(f"\n{summary}", DIM))
     if not names:
@@ -131,17 +131,47 @@ def show_configs(names: list[str], catalog: Catalog, state: State, paths: Paths,
 TOOL_HEADER = ["TOOL", "INSTALLED", "LATEST", "STATUS"]
 
 
-def tool_rows(tools: list[Tool], state: State, paths: Paths) -> tuple[list[list[str]], str]:
+def tool_rows(tools: list[Tool], state: State, paths: Paths, args: argparse.Namespace) -> tuple[list[list[str]], str]:
     """A table row per tool, and a line that sums them up."""
     installed = detect_all(tools, state, paths)
-    latest = latest_versions(tools)
+    latest = latest_versions(tools, paths, refresh=args.refresh, offline=args.offline)
     rows = []
     for tool in tools:
         now, newest = installed[tool.name], latest.get(tool.name)
         status = tool_status(tool, now, newest)
-        rows.append([tool.name, now.version or "-", newest.version if newest else "-", status, now.note])
+        notes = [now.note]
+        if newest and newest.error:
+            notes.append(f"check failed: {newest.error}")
+        shown = (newest.version or "?") if newest else "-"
+        rows.append([tool.name, now.version or "-", shown, status, "; ".join(note for note in notes if note)])
     upgrades = sum(row[3].startswith("↑") for row in rows)
-    return rows, f"{plural(len(rows), 'tool')}, {plural(upgrades, 'upgrade')}"
+    summary = f"{plural(len(rows), 'tool')}, {plural(upgrades, 'upgrade')}"
+    if checked := [newest.checked for newest in latest.values() if newest.checked]:
+        summary += f", latest versions checked {age(time.time() - min(checked))}"
+    return rows, summary
+
+
+def age(seconds: float) -> str:
+    if seconds < 90:
+        return "just now"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min ago"
+    return f"{seconds / 3600:.0f} h ago" if seconds < 172800 else f"{seconds / 86400:.0f} days ago"
+
+
+def cmd_outdated(args: argparse.Namespace, paths: Paths) -> int:
+    catalog, state = open_catalog(paths), load_state(paths)
+    check_tools(args.names, catalog)
+    tools = [tool for name, tool in catalog.tools.items() if name in (args.names or state.tools)]
+    rows, summary = tool_rows(tools, state, paths, args)
+    if outdated := [row for row in rows if row[3].startswith("↑")]:
+        print_table(TOOL_HEADER, outdated, 3)
+    unchecked = [row[0] for row in rows if "check failed" in row[4]]
+    if unchecked:
+        warn(f"couldn't check {', '.join(unchecked)} (dot status says why)")
+    elif not outdated:
+        say(f"Everything is up to date ({summary})." if tools else "dot hasn't installed any tools yet.")
+    return 0
 
 
 def check_configs(names: list[str], catalog: Catalog) -> None:
@@ -178,7 +208,7 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         names = list(requested)
         installed = detect_all([catalog.tools[name] for name in names], state, paths)
         unknown = [name for name in names if installed[name].source != "dot" and not requested.get(name)]
-        latest = latest_versions([catalog.tools[name] for name in unknown])
+        latest = latest_versions([catalog.tools[name] for name in unknown], paths)
         plans = plan_installs(requested, names, catalog, latest, state, paths)
         show_installs(plans, paths)
         changes = [plan for plan in plans if plan.action == "install"]
@@ -350,6 +380,11 @@ def build_parser() -> argparse.ArgumentParser:
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
     p = add("status", cmd_status, "show which configs are linked and which tools are installed")
     p.add_argument("names", nargs="*", metavar="NAME", help="a config (lists each of its links) or a tool")
+    q = add("outdated", cmd_outdated, "show the tools dot installed that have a newer version")
+    q.add_argument("names", nargs="*", metavar="TOOL")
+    for command in (p, q):
+        command.add_argument("--refresh", action="store_true", help="check for new versions now")
+        command.add_argument("--offline", action="store_true", help="only use versions found earlier")
     p = add("link", cmd_link, "link configs into place, moving aside what's there")
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")

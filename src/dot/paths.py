@@ -13,6 +13,7 @@ class Paths:
     config: Path  # ~/.config, for every program
     data: Path  # ~/.local/share, for every program
     state: Path  # dot's own folder: state.json, the lock and the backups
+    cache: Path  # dot's own folder: only things it can fetch again
     bin: Path  # ~/.local/bin, for every program: this is what goes on PATH
 
     @classmethod
@@ -28,6 +29,7 @@ class Paths:
             config=xdg("XDG_CONFIG_HOME", ".config"),
             data=xdg("XDG_DATA_HOME", ".local/share"),
             state=xdg("XDG_STATE_HOME", ".local/state") / "dot",
+            cache=xdg("XDG_CACHE_HOME", ".cache") / "dot",
             bin=xdg("XDG_BIN_HOME", ".local/bin"),
         )
 
@@ -47,6 +49,10 @@ class Paths:
     def tools(self) -> Path:
         return self.data / "dot"
 
+    @property
+    def latest_cache(self) -> Path:
+        return self.cache / "latest.json"
+
     def expand(self, text: str) -> Path:
         """An absolute path from one written with ~, {config} or {data}."""
         for start, folder in (("~", self.home), ("{config}", self.config), ("{data}", self.data)):
@@ -60,3 +66,11 @@ class Paths:
         """The path as people write it, with ~ for the home folder."""
         text, home = str(path), str(self.home)
         return "~" + text[len(home) :] if text == home or text.startswith(home + os.sep) else text
+
+
+def replace_file(path: Path, text: str) -> None:
+    """Write a whole file in one step, so it's never half written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    tmp.write_text(text)
+    os.replace(tmp, path)
