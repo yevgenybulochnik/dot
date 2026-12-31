@@ -18,5 +18,5 @@ def is_installed(tool: Tool, paths: Paths) -> bool:
     if tool.method == "git":
         return (paths.tools / tool.name / ".git").exists() or any(folder.is_dir() for folder in tool.elsewhere)
     # A system package counts once all its commands are here; for the rest the main one will do.
-    commands = tool.bins if tool.method == "system" else tool.bins[:1]
+    commands = list(tool.bins) if tool.method == "system" else list(tool.bins)[:1]
     return all(shutil.which(command) for command in commands)

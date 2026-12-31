@@ -1,6 +1,7 @@
 """The catalog: dot.toml, in the dotfiles folder, lists the tools and the configs."""
 
 import difflib
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -46,11 +47,21 @@ class Tool:
     name: str
     method: str
     description: str
-    bins: tuple[str, ...]  # the commands it provides
+    bins: dict[str, str]  # each command it provides, and its path in the release
     requires: tuple[str, ...]
     lib: str | None  # a system library: looked up instead of a command
     only: str | None  # the one OS that needs it
     elsewhere: tuple[Path, ...]  # git: other folders where a checkout counts as installed
+    repo: str  # "owner/name" on GitHub
+    asset: str  # the release file to download: a pattern, with {os} and {arch}
+    os: dict[str, str]  # what the project calls linux and macos in its file names
+    arch: dict[str, str]  # and x86_64 and arm64
+    tag_prefix: str
+
+    @property
+    def command(self) -> str:
+        """The main command."""
+        return next(iter(self.bins))
 
 
 @dataclass(frozen=True)
@@ -111,6 +122,9 @@ def _parse(data: dict, folder: Path, paths: Paths) -> Catalog:
             raise DotError(f"use [tool.NAME] or [config.NAME], not [{section}]")
         if not isinstance(entries, dict) or not all(isinstance(e, dict) for e in entries.values()):
             raise DotError(f"[{section}] needs a name: [{section}.NAME]")
+        for name in entries:
+            if not re.fullmatch(r"\w[\w.+-]*", name):  # tools get a folder with their name
+                raise DotError(f'{section} name "{name}" can only have letters, numbers, and . _ + - after the first')
     tools = {name: _tool(name, entry, paths) for name, entry in data.get("tool", {}).items()}
     configs = {name: _config(name, entry, paths) for name, entry in data.get("config", {}).items()}
     for kind, entries in (("tool", tools), ("config", configs)):
@@ -141,17 +155,49 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         raise DotError(f"{where} has an unknown method, {method} (use one of {', '.join(METHODS)})")
     if method == "git" and ("url" in entry) == ("repo" in entry):
         raise DotError(f"{where} needs a url or a repo (one of them)")
-    bins = entry.get("bin", [] if method == "git" or "lib" in entry else [name])
+    bins = _bins(where, entry.get("bin", [] if method == "git" or "lib" in entry else [name]))
+    if method == "github-release":
+        if missing := [key for key in ("repo", "asset") if key not in entry]:
+            raise DotError(f"{where} needs {' and '.join(missing)} to install it from GitHub releases")
+        if not bins:
+            raise DotError(f"{where} needs at least one bin")
+    if "repo" in entry and not re.fullmatch(r"[\w.-]+/[\w.-]+", entry["repo"]):
+        raise DotError(f'{where}: repo must be "owner/name", as on GitHub')
+    for key in ("os", "arch"):
+        if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
+            raise DotError(f"{where}: {key} must map names to text in quotes")
     return Tool(
         name=name,
         method=method,
         description=entry.get("description", ""),
-        bins=tuple(bins) if isinstance(bins, dict) else tuple(PurePosixPath(b).name for b in bins),
+        bins=bins,
         requires=tuple(entry.get("requires", [])),
         lib=entry.get("lib"),
         only=entry.get("only"),
         elsewhere=tuple(_expand(where, folder, paths) for folder in entry.get("elsewhere", [])),
+        repo=entry.get("repo", ""),
+        asset=entry.get("asset", ""),
+        os=entry.get("os", {}),
+        arch=entry.get("arch", {}),
+        tag_prefix=entry.get("tag_prefix", ""),
     )
+
+
+def _bins(where: str, value: list | dict) -> dict[str, str]:
+    if isinstance(value, list):
+        value = {PurePosixPath(path).name: path for path in value}
+    for command, path in value.items():
+        if not command or "/" in command or not isinstance(path, str):
+            raise DotError(f"{where}: bin must be paths in the release, or a table of command = path")
+        _inside(where, "bin", path)
+    return value
+
+
+def _inside(where: str, key: str, path: str) -> str:
+    parts = PurePosixPath(path).parts
+    if not parts or ".." in parts or PurePosixPath(path).is_absolute():
+        raise DotError(f'{where}: {key} "{path}" must be a path inside the release')
+    return path
 
 
 def _config(name: str, entry: dict, paths: Paths) -> Config:
