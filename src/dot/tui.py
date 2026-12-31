@@ -98,6 +98,31 @@ def look(paths: Paths) -> Overview:
     return Overview(session, detect_all(tools, session.state, paths), latest_versions(tools, paths, offline=True))
 
 
+# --- vim keys, on top of the arrow and page keys Textual already has ----------------
+
+
+def vim_keys(down: str, up: str, top: str, bottom: str) -> list[Binding]:
+    return [
+        Binding("j", down, "Down", show=False),
+        Binding("k", up, "Up", show=False),
+        Binding("g", top, "Top", show=False),
+        Binding("G,shift+g", bottom, "Bottom", show=False),
+        Binding("ctrl+d", "half_page(1)", "Half a page down", show=False),
+        Binding("ctrl+u", "half_page(-1)", "Half a page up", show=False),
+        Binding("ctrl+f", "page_down", "Page down", show=False),
+        Binding("ctrl+b", "page_up", "Page up", show=False),
+    ]
+
+
+class VimTable(DataTable):
+    BINDINGS = vim_keys("cursor_down", "cursor_up", "scroll_top", "scroll_bottom")
+
+    def action_half_page(self, direction: int) -> None:
+        if self.row_count:
+            step = max(1, (self.scrollable_content_region.height - self.header_height) // 2)
+            self.move_cursor(row=min(max(self.cursor_row + direction * step, 0), self.row_count - 1))
+
+
 class ReviewScreen(Screen[bool]):
     """What will happen, before anything does."""
 
@@ -111,6 +136,8 @@ class RunScreen(Screen[None]):
 
 class MainScreen(Screen[None]):
     BINDINGS = [
+        Binding("u", "show_only('upgrades')", "Upgrades"),
+        Binding("m", "show_only('missing')", "Missing"),
         Binding("r", "refresh", "Refresh"),
     ]
 
@@ -118,10 +145,11 @@ class MainScreen(Screen[None]):
         super().__init__()
         self.paths = paths
         self.overview: Overview | None = None
+        self.only: str | None = None  # it can show just the upgrades, or what's missing
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield DataTable(id="tools", cursor_type="row", zebra_stripes=True)
+        yield VimTable(id="tools", cursor_type="row", zebra_stripes=True)
         with VerticalScroll(id="detail", can_focus=False):
             yield Static(id="detail-text")
         yield Footer()
@@ -176,6 +204,8 @@ class MainScreen(Screen[None]):
     def fill_tools(self, table: DataTable) -> None:
         for name, installed in self.overview.installed.items():
             status, note = self.overview.tool_status(name)
+            if not status.startswith({"upgrades": "↑", "missing": ("✗", "!")}.get(self.only, "")):
+                continue
             latest = self.overview.latest.get(name)
             shown = "…" if name in self.overview.checking else (latest.version or "?") if latest else "-"
             style = Text(status, style=STYLES.get(status[0], "dim"))
@@ -187,6 +217,8 @@ class MainScreen(Screen[None]):
         if not overview:
             return
         parts = [plural(len(overview.installed), "tool"), plural(len(overview.upgrades), "upgrade")]
+        if self.only:
+            parts.append(f"showing {self.only}")
         if overview.checking:
             parts.append("checking latest versions…")
         elif checked := [latest.checked for latest in overview.latest.values() if latest.checked]:
@@ -200,6 +232,8 @@ class MainScreen(Screen[None]):
             for label, value in self.tool_detail(name):
                 text.append(f"\n{label:<9}", style="dim")
                 text.append(value)
+        elif self.overview and self.only:
+            text = Text({"upgrades": "Nothing to upgrade.", "missing": "Nothing is missing."}[self.only])
         self.query_one("#detail-text", Static).update(text)
         self.query_one("#detail").scroll_home(animate=False)
 
@@ -226,6 +260,10 @@ class MainScreen(Screen[None]):
 
     # --- keys that only change what's shown
 
+    def action_show_only(self, only: str) -> None:
+        self.only = None if self.only == only else only
+        self.draw()
+
     def action_refresh(self) -> None:
         self.load(refresh=True)
 
@@ -241,6 +279,7 @@ class DotApp(App[None]):
     .-short #detail { height: 5; }
     """
     BINDINGS = [
+        Binding("question_mark", "toggle_help", "Keys"),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -250,6 +289,12 @@ class DotApp(App[None]):
 
     def get_default_screen(self) -> Screen:
         return MainScreen(self.paths)
+
+    def action_toggle_help(self) -> None:
+        if self.screen.query("HelpPanel"):
+            self.action_hide_help_panel()
+        else:
+            self.action_show_help_panel()
 
 
 def run_tui(paths: Paths) -> int:
