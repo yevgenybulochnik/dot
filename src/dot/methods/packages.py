@@ -1,6 +1,7 @@
 """System packages: they need sudo, so dot says what to run and never runs it."""
 
 import ctypes.util
+import shlex
 import shutil
 
 from dot import system
@@ -23,16 +24,27 @@ class SystemPackage(Method):
         return Installed("system", ask_version(tool, exe) if exe else None)
 
 
+def package_of(tool: Tool) -> str:
+    """Its name in this machine's package manager, or nothing if it has to be installed some other way."""
+    if system.OS == "macos":
+        return tool.brew if not tool.macos and shutil.which("brew") else ""
+    return tool.apt if shutil.which("apt") else ""
+
+
+def install_command(tools: list[Tool]) -> list[str]:
+    """One command for everything the package manager has, or nothing if it has none of them."""
+    packages = [word for tool in tools for word in package_of(tool).split()]
+    if not packages:
+        return []
+    return [*(["brew"] if system.OS == "macos" else ["sudo", "apt"]), "install", *packages]
+
+
 def how_to_install(tools: list[Tool]) -> list[str]:
-    """Commands to run by hand, with everything one package manager can do in one command."""
-    field, command = ("brew", "brew install") if system.OS == "macos" else ("apt", "sudo apt install")
-    packages, lines = [], []
-    for tool in tools:
-        package = getattr(tool, field)
-        if system.OS == "macos" and tool.macos:
-            lines.append(tool.macos)
-        elif package and shutil.which(field):
-            packages.append(package)
-        else:
-            lines.append(f"install {tool.name} with your package manager")
-    return ([f"{command} {' '.join(packages)}"] if packages else []) + lines
+    """What to run or do by hand."""
+    command = install_command(tools)
+    others = [
+        (system.OS == "macos" and tool.macos) or f"install {tool.name} with your package manager"
+        for tool in tools
+        if not package_of(tool)
+    ]
+    return ([shlex.join(command)] if command else []) + others

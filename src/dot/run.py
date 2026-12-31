@@ -23,6 +23,7 @@ from dot.versions import compare
 class Plans:
     tools: list[ToolPlan] = field(default_factory=list)
     configs: list[LinkPlan] = field(default_factory=list)
+    system: list[Tool] = field(default_factory=list)  # packages that are missing, and need the package manager
     remember: bool = False  # add what was asked for to this machine's profile, for dot sync
     nothing: str = ""  # what to say when there's nothing to change
     strict: bool = False  # tools were asked for by name, so it's a failure if dot can't install one
@@ -227,7 +228,7 @@ def show_next_steps(plans: Plans, result: Result, session: Session) -> None:
     if unlinked := [config.name for config in configs if config not in linked]:
         say(f"Not linked yet: dot link {' '.join(unlinked)}")
 
-    system = {plan.tool.name: plan.tool for plan in plans.tools if plan.action == "skip"}
+    system = {tool.name: tool for tool in plans.system}
     can_install: dict[str, Tool] = {}
     for plan in result.configs:
         needs = [catalog.tools[name] for name in missing_tools(plan.config, catalog, paths)]

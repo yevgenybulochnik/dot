@@ -13,7 +13,8 @@ from dot.tools import ToolPlan, detect_all, plan_installs, plan_rollbacks, plan_
 
 def install(requested: dict[str, str | None], session: Session, deps: bool = True) -> Plans:
     """requested has each tool's version, or None for the latest one."""
-    return Plans(tools=_installs(requested, session, deps), remember=True)
+    tools = _installs(requested, session, deps)
+    return Plans(tools, system=_system_packages(tools), remember=True)
 
 
 def _installs(requested: dict[str, str | None], session: Session, deps: bool = True) -> list[ToolPlan]:
@@ -24,6 +25,10 @@ def _installs(requested: dict[str, str | None], session: Session, deps: bool = T
     here = ("dot", "uv", "system")
     unknown = [t for t in tools if requested.get(t.name) or (installed[t.name].source not in here and not t.pin)]
     return plan_installs(requested, names, catalog, installed, latest_versions(unknown, paths), state, paths)
+
+
+def _system_packages(plans: list[ToolPlan]) -> list[Tool]:
+    return [plan.tool for plan in plans if plan.action == "skip"]
 
 
 def upgrade(names: Iterable[str] | None, session: Session) -> Plans:
@@ -54,7 +59,7 @@ def install_or_upgrade(names: list[str], session: Session) -> Plans:
     plans = _upgrades(ready, session, asked=False) if ready else []
     if rest := [name for name in names if name not in ready]:
         plans = [plan for plan in _installs(dict.fromkeys(rest), session) if plan.tool.name not in ready] + plans
-    return Plans(tools=plans, remember=True)
+    return Plans(plans, system=_system_packages(plans), remember=True)
 
 
 def rollback(names: Iterable[str], session: Session) -> Plans:
@@ -79,10 +84,9 @@ def sync(session: Session) -> Plans:
     if not tools and not configs:
         return Plans(nothing=f"{paths.tilde(paths.profile)} lists nothing yet: dot install and dot link add to it.")
     requested = {name: _held_version(catalog.tools[name], session) for name in tools}
-    plans = Plans(
-        [plan for plan in _installs(requested, session) if plan.action != "keep"],
-        [plan for plan in link(configs, session).configs if plan.error or not plan.is_done],
-    )
+    installs = [plan for plan in _installs(requested, session) if plan.action != "keep"]
+    links = [plan for plan in link(configs, session).configs if plan.error or not plan.is_done]
+    plans = Plans(installs, links, _system_packages(installs))
     if not plans.tools and not plans.configs:
         plans.nothing = f"Everything is in place: {plural(len(tools), 'tool')} and {plural(len(configs), 'config')}."
     return plans
