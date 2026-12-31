@@ -159,6 +159,15 @@ def test_git_branch(dot, home, repo, github):
     assert "has no versions to choose from" in dot("install", "plug@1", "--yes", code=1)
 
 
+def test_git_checkout_elsewhere_is_left_alone(dot, home, repo):
+    dot.toml(NVM)
+    (home / ".nvm").mkdir()
+    assert "other   in ~/.nvm, which dot leaves alone" in row(dot, "nvm")
+    assert "keep" in dot("install", "nvm")
+    assert "leaves alone" in dot("install", "nvm@1.0", "--yes", code=1)
+    assert not (home / ".local/share/dot/nvm").exists()
+
+
 def test_failed_setup_leaves_nothing_behind(dot, home, repo):
     folder = home / ".local/share/dot/nvm"
     dot.toml(NVM.replace("echo", "echo no node for you >&2; false; exit 3 #"))
