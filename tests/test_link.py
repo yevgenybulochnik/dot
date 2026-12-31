@@ -155,8 +155,8 @@ def test_refuses_to_replace_a_whole_folder_with_a_file(dot, home, to):
 def test_two_configs_cannot_share_a_destination(dot, home):
     dot.files("work")
     dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.work]\nlinks = { work = "~/.zshrc" }\n')
-    assert "is linked by zsh" in dot("link", "--all", code=1)
-    assert "is linked by zsh" in dot("link", "work", "--yes", code=1)
+    assert "is linked by config zsh" in dot("link", "--all", code=1)
+    assert "is linked by config zsh" in dot("link", "work", "--yes", code=1)
     dot("unlink", "zsh", "--yes")
     dot("link", "work")
     assert (home / ".zshrc").readlink() == dot.folder / "work"

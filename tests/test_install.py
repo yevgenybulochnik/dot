@@ -1,3 +1,4 @@
+import gzip
 import os
 
 import pytest
@@ -131,6 +132,26 @@ def test_uninstall_works_without_the_catalog(ready, home):
     assert not os.path.lexists(home / ".local/bin/demo")
 
 
+def test_requires_and_methods_dot_cannot_install_yet(ready, home, github):
+    github.release("me/app", "app-2", {"app.gz": gzip.compress(program("app 2"))})
+    app = '[tool.app]\nrepo = "me/app"\nasset = "app.gz"\ntag_prefix = "app-"\nrequires = ["demo", "zzz"]\n'
+    ready.toml(DEMO + app + '[tool.zzz]\nmethod = "system"\n[config.app]\nlinks = { ".zshrc" = "~/.apprc" }\n')
+    out = ready("install", "app", "--yes")
+    assert run(home, "app") == "app 2" and run(home) == "demo 1.1"
+    assert "dot can't install system tools yet" in out
+    assert "Not installed: zzz" in ready("install", "zzz", code=1)
+    ready("uninstall", "app", "demo", "--yes")
+    ready("install", "app", "--no-deps", "--yes")
+    assert not (home / ".local/bin/demo").exists()
+
+
+def test_one_failure_does_not_stop_the_rest(ready, home):
+    ready.toml(DEMO + '[tool.gone]\nrepo = "me/gone"\nasset = "x"\n')
+    out = ready("install", "--all", "--yes", code=1)
+    assert "error    gone: can't find the latest version" in out and "Not installed: gone" in out
+    assert run(home) == "demo 1.1"
+
+
 @pytest.mark.parametrize(
     ("files", "extra", "message"),
     [
@@ -165,6 +186,16 @@ def test_ways_to_pack_a_program(dot, home, github, files):
     assert run(home) == "demo 1"
 
 
+def test_two_names_for_one_program_and_a_shared_name(dot, home, github):
+    github.release("me/bun", "v1", {"bun": program("bun 1")})
+    dot.toml(
+        '[tool.bun]\nrepo = "me/bun"\nasset = "bun"\nbin = { bun = "bun", bunx = "bun" }\n'
+        '[tool.other]\nrepo = "me/bun"\nasset = "bun"\nbin = ["bunx"]\n'
+    )
+    assert "~/.local/bin/bunx is already linked by tool bun" in dot("install", "--all", "--yes", code=1)
+    assert run(home, "bun") == run(home, "bunx") == "bun 1"
+
+
 def test_offline(ready, home, github):
     ready("install", "demo@1.0", "--yes")
     assert "? unknown" in row(ready, "demo", "--offline")
@@ -180,3 +211,11 @@ def test_offline(ready, home, github):
 def test_github_errors(ready, github, code, message):
     github.fail = code
     assert message in ready("install", "demo", "--yes", code=1)
+
+
+def test_links_that_fail_can_still_be_undone(ready, home):
+    (home / ".local/share").mkdir(parents=True)
+    (home / ".local/share/man").write_text("in the way of the man folder\n")
+    assert "failed" in ready("install", "demo", "--yes", code=1)
+    ready("uninstall", "demo", "--yes")
+    assert not os.path.lexists(home / ".local/bin/demo")
