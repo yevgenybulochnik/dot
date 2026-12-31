@@ -38,6 +38,17 @@ class Plans:
         )
 
     @property
+    def effects(self) -> set[str]:
+        """Everything these would change, to tell whether other plans go further than what was agreed to."""
+        tools = [plan for plan in self.tools if plan.changes]
+        configs = [plan for plan in self.configs if not plan.error and not plan.is_done]
+        return (
+            {f"{plan.action} {plan.tool.name} {plan.version}" for plan in tools}
+            | {f"link {plan.config.name}" for plan in configs}
+            | {f"move {path}" for plan in [*tools, *configs] for path in plan.moves}
+        )
+
+    @property
     def needs_a_yes(self) -> bool:
         """Links with nothing in their way are made without asking."""
         return any(plan.installs or plan.moves for plan in self.tools if plan.changes) or any(
@@ -85,21 +96,28 @@ def run_plans(
 
     With replan it runs the package manager first, and then makes the plans again: there's more to work with.
     """
+    agreed: set[str] | None = None
     if replan and (command := install_command(plans.system, yes)):
-        show_plans(plans, session.paths, command)
-        if not confirm("Go ahead?", yes):
+        if not _agree(plans, session, yes, command):
             say("Nothing changed.")
             return 0
-        say()
         install_packages(command)
-        plans = replan()
-    elif plans.tools or plans.configs:
-        show_plans(plans, session.paths)
-        if plans.needs_a_yes and not confirm("Go ahead?", yes):
-            say("Nothing changed.")
-            return 0
-        say()
+        agreed, plans = plans.effects, replan()
+        if plans.effects - agreed:
+            say("There's more to do now that the system packages are here.")
+    ask = bool(plans.tools or plans.configs) if agreed is None else bool(plans.effects - agreed)
+    if ask and not _agree(plans, session, yes):
+        say("Nothing changed." if agreed is None else "Nothing else changed.")
+        return 0
     return carry_out_and_report(plans, session, not_done)
+
+
+def _agree(plans: Plans, session: Session, yes: bool, command: list[str] | None = None) -> bool:
+    show_plans(plans, session.paths, command)
+    if (command or plans.needs_a_yes) and not confirm("Go ahead?", yes):
+        return False
+    say()
+    return True
 
 
 def carry_out_and_report(
