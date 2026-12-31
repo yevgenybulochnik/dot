@@ -64,3 +64,22 @@ def test_unlink_leaves_a_file_that_replaced_the_link(dot, home):
     (home / ".zshrc").write_text("written by some app\n")
     assert "isn't dot's link any more" in dot("unlink", "zsh", "--yes")
     assert (home / ".zshrc").read_text() == "written by some app\n"
+
+
+def test_moving_the_dotfiles_folder(dot, home):
+    dot("link", "zsh")
+    moved = dot.folder.rename(home / "elsewhere")
+    assert "has no dot.toml" in dot("status", code=1)
+    dot("init", str(moved))
+    assert "! changed" in state_of(dot, "zsh")
+    assert "moved" not in dot("link", "zsh")
+    assert (home / ".zshrc").read_text() == "dotfiles .zshrc\n"
+
+
+def test_config_gone_from_the_catalog_can_be_unlinked(dot, home):
+    dot("link", "zsh")
+    dot.toml("")
+    assert "dot unlink zsh" in dot("status")
+    (dot.folder / "dot.toml").unlink()
+    dot("unlink", "zsh", "--yes")
+    assert not links_module.occupied(home / ".zshrc")
