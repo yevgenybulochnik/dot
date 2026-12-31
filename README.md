@@ -70,7 +70,7 @@ Releases are kept whole in `~/.local/share/dot/NAME/VERSION`, with links to thei
 - **Uninstalling a git tool** deletes its checkout and everything in it. For nvm, that includes the Node.js versions it installed.
 - **`pin`** in `dot.toml` keeps a tool on one version. After changing it, run `dot install` again to switch.
 - **Requests:** GitHub allows 60 an hour without a login. dot uses the token from `GITHUB_TOKEN` or `gh auth login` if there is one.
-- **zsh completions** need `fpath=(~/.local/share/zsh/site-functions $fpath)` in `.zshrc`, before `compinit`.
+- **zsh completions** need `fpath=(~/.local/share/zsh/site-functions $fpath)` in `.zshrc`, before `compinit`. That includes dot's own: `dot init` sets up `tab` for its commands, options, and the tools and configs in your `dot.toml`. bash finds them by itself if it has the `bash-completion` package.
 
 ### Agent skills
 
