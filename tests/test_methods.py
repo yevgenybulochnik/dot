@@ -149,6 +149,16 @@ def test_git_release_tags(dot, home, repo):
     assert not folder.exists()
 
 
+def test_git_branch(dot, home, repo, github):
+    dot.toml(f'[tool.plug]\nmethod = "git"\nurl = "{github.url}/me/nvm.git"\n')
+    dot("install", "plug", "--yes")
+    now = repo.git("rev-parse", "HEAD")[:7]
+    assert f"{now}    {now}  ✓ latest" in row(dot, "plug")
+    later = repo.commit("later")
+    assert f"{now}    {later}  ↑ upgrade" in row(dot, "plug", "--refresh")
+    assert "has no versions to choose from" in dot("install", "plug@1", "--yes", code=1)
+
+
 def test_failed_setup_leaves_nothing_behind(dot, home, repo):
     folder = home / ".local/share/dot/nvm"
     dot.toml(NVM.replace("echo", "echo no node for you >&2; false; exit 3 #"))

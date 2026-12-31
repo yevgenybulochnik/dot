@@ -55,6 +55,7 @@ def test_needed_tools_come_after_what_they_require(load):
         ('[config.a]\nlinks = { x = "~/x" }\nrequires = "nope"\n', "requires must be a list"),
         ('[tool.a]\nmethod = "magic"\n', "unknown method, magic"),
         ("[tool.a]\n", "needs repo and asset"),
+        ('[tool.a]\nmethod = "git"\nurl = "x"\npin = "1"\n', "can't have a pin"),
         ('[tool.a]\nrepo = "a"\nasset = "a"\n', '"owner/name"'),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\nbin = ["../a"]\n', "inside the release"),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\nbin = []\n', "at least one bin"),
