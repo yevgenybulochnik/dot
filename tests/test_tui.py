@@ -178,6 +178,8 @@ def test_nothing_to_change(ready, tui):
         await s.press("enter")
         assert isinstance(s.app.screen, ReviewScreen)  # there's nothing to go ahead with
         await s.back()
+        assert "Everything is in place: 1 tool and 0 configs." in await s.review("s")
+        await s.back()
         assert "dot has only had 1.1" in await s.review("b")
         await s.back()
         await s.press("U")
@@ -199,6 +201,20 @@ def test_what_dot_did_not_install(dot, tui, home, github):
         assert "sudo apt install nope-dev" in await s.review("i")
 
     tui(steps)
+
+
+def test_sync_and_warnings_show_in_the_review(ready, tui, home, paths):
+    ready.toml(DEMO + ZSH)
+    paths.profile.write_text('dotfiles = "~/dotfiles"\nconfigs = ["zsh"]\ntools = ["demo", "gone"]\n')
+
+    async def steps(s: Screen) -> None:
+        text = await s.review("s")
+        assert "tool gone is in" in text and "install  demo 1.1" in text and "link     zsh" in text
+        await s.go()
+        assert list(s.rows("progress")) == ["tool demo", "config zsh"]
+
+    tui(steps)
+    assert run(home) == "demo 1.1" and (home / ".zshrc").is_symlink()
 
 
 TWO = DEMO + '[tool.last]\nrepo = "me/demo"\nasset = "demo-*-linux-amd64.tar.gz"\nbin = { last = "demo" }\n'
