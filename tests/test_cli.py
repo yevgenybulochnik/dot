@@ -38,7 +38,7 @@ def test_empty_catalog_and_wrong_names(dot):
     assert "nope: not linked by dot" in dot("unlink", "nope")
     dot.toml('[tool.fzf]\nmethod = "system"\n')
     assert "fzf" in dot("list")
-    assert "0 configs" in dot("status")
+    assert "TOOL" in dot("status")
     assert "fzf is a tool" in dot("link", "fzf", code=1)
     dot.toml("")
     dot("list")

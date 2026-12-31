@@ -33,12 +33,18 @@ def run(home, command: str = "demo") -> str:
     return out.strip() if worked else error
 
 
+def row(dot, name: str, *args: str) -> str:
+    return next(line for line in dot("status", name, *args).splitlines() if line.startswith(name))
+
+
 def test_install_and_uninstall(ready, home, paths, github):
+    assert "✗ missing" in row(ready, "demo")
     out = ready("install", "demo", "--yes")
     assert "demo 1.1  demo-1.1-linux-amd64.tar.gz" in out
     assert run(home) == "demo 1.1"
     assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.1", "current"]
     assert 'tools = ["demo"]' in paths.profile.read_text()
+    assert "✓ latest" in row(ready, "demo")
 
     assert "1.1 is already installed" in ready("install", "demo")  # nothing to ask, so no --yes
     ready("uninstall", "demo", "--yes")
@@ -56,6 +62,7 @@ def test_a_program_already_there_is_put_back(ready, home):
     mine.parent.mkdir(parents=True)
     mine.write_bytes(program("mine 0.9"))
     mine.chmod(0o755)
+    assert "0.9        1.1     other   ~/.local/bin/demo, not installed by dot" in row(ready, "demo")
     assert "~/.local/bin/demo (a file)" in ready("install", "demo", "--yes")
     assert run(home) == "demo 1.1"
     ready("uninstall", "demo", "--yes")
@@ -65,6 +72,7 @@ def test_a_program_already_there_is_put_back(ready, home):
 def test_uninstall_works_without_the_catalog(ready, home):
     ready("install", "demo", "--yes")
     ready.toml("")
+    assert "dot uninstall demo" in ready("status")
     (ready.folder / "dot.toml").unlink()
     ready("uninstall", "demo", "--yes")
     assert not os.path.lexists(home / ".local/bin/demo")
