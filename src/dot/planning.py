@@ -42,6 +42,21 @@ def _upgrades(names: list[str], session: Session, asked: bool) -> list[ToolPlan]
     return plan_upgrades(tools, asked, installed, latest, session.profile.hold, state, paths)
 
 
+def install_or_upgrade(names: list[str], session: Session) -> Plans:
+    """The interface has one key for both: upgrade what dot has in working order, and install or repair the rest."""
+    tools = [session.catalog.tools[name] for name in names]
+    installed = detect_all(tools, session.state, session.paths)
+
+    def is_ready(tool: Tool) -> bool:
+        return installed[tool.name].source == "dot" and tool.pin in (None, installed[tool.name].version)
+
+    ready = [tool.name for tool in tools if is_ready(tool)]
+    plans = _upgrades(ready, session, asked=False) if ready else []
+    if rest := [name for name in names if name not in ready]:
+        plans = [plan for plan in _installs(dict.fromkeys(rest), session) if plan.tool.name not in ready] + plans
+    return Plans(tools=plans, remember=True)
+
+
 def rollback(names: Iterable[str], session: Session) -> Plans:
     tools = [session.catalog.tools[name] for name in dict.fromkeys(names)]
     return Plans(tools=plan_rollbacks(tools, session.state, session.paths))
