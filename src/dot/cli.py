@@ -237,6 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dot",
         description="Install the tools your dotfiles use and link their configs, per user, with no sudo.",
+        epilog="Without a command, dot opens an interface for your tools and configs.",
     )
     commands = parser.add_subparsers(metavar="COMMAND")
 
@@ -289,9 +290,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if not hasattr(args, "func"):
-        args = parser.parse_args(["status"])
     try:
+        if not hasattr(args, "func"):
+            if sys.stdin.isatty() and sys.stdout.isatty():
+                from dot.tui import run_tui
+
+                return run_tui(Paths.from_env())
+            args = parser.parse_args(["status"])
         return args.func(args, Paths.from_env())
     except (DotError, OSError) as e:
         print(f"dot: {e}", file=sys.stderr)

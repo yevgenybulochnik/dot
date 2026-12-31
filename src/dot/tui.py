@@ -4,6 +4,7 @@ from textual.app import App
 from textual.screen import Screen
 
 from dot.paths import Paths
+from dot.session import open_session
 
 
 class ReviewScreen(Screen[bool]):
@@ -33,5 +34,7 @@ class DotApp(App[None]):
 
 
 def run_tui(paths: Paths) -> int:
-    """There's nothing to open yet."""
-    return 0
+    open_session(paths)  # a problem with dot.toml reads better on the command line
+    app = DotApp(paths)
+    app.run()
+    return app.return_code or 0
