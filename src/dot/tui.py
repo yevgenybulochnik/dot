@@ -27,10 +27,11 @@ from dot.errors import DotError
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
 from dot.methods.base import Installed
+from dot.methods.packages import install_command
 from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
 from dot.remove import carry_out_removal, show_removal
-from dot.run import Plans, Progress, carry_out_and_report, show_plans
+from dot.run import Plans, Progress, carry_out_and_report, install_packages, show_plans
 from dot.session import Session, left_behind, open_session
 from dot.state import locked, set_holds
 from dot.tools import detect_all, tool_note, tool_status
@@ -122,18 +123,20 @@ class Change:
     title: str
     rows: list[tuple[str, str, str]]  # tool or config, its name, and what will happen to it
     carry_out: Callable[[Progress], object]
+    packages: list[str] = field(default_factory=list)  # the command that installs the system packages it needs
     lines: list[str] = field(default_factory=list)  # what the commands would print before asking
 
 
 def as_change(title: str, plans: Plans, session: Session, not_done: str = "Not installed") -> Change:
-    if plans.tools or plans.configs:
-        show_plans(plans, session.paths)
+    packages = install_command(plans.system)
+    if plans.tools or plans.configs or packages:
+        show_plans(plans, session.paths, packages)
         say()
-    if not plans.has_changes:  # nothing to ask, but there may be system packages to install, or a problem
+    if not plans.has_changes and not packages:  # nothing to ask, but there may be more to say
         carry_out_and_report(plans, session, not_done)
     rows = [("tool", plan.tool.name, plan.action) for plan in plans.tools if plan.changes]
     rows += [("config", plan.config.name, "link") for plan in plans.configs if not plan.error and not plan.is_done]
-    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress))
+    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress), packages)
 
 
 def as_removal(kind: str, names: list[str], session: Session) -> Change:
@@ -188,12 +191,14 @@ class VimLog(RichLog):
 # --- reviewing and running a change -----------------------------------------------
 
 
-class ReviewScreen(Screen[bool]):
-    """What will happen, before anything does."""
+class ReviewScreen(Screen[str]):
+    """What will happen, before anything does. The answer is go, packages (install those first) or nothing."""
 
     BINDINGS = [
-        Binding("enter", "dismiss(True)", "Go ahead", priority=True),
-        Binding("escape", "dismiss(False)", "Back", priority=True),
+        Binding("enter", "go", "Go ahead", priority=True),
+        Binding("enter", "go_without", "Go ahead without them", priority=True),
+        Binding("S,shift+s", "dismiss('packages')", "Go ahead with them", priority=True),
+        Binding("escape", "dismiss('')", "Back", priority=True),
     ]
 
     def __init__(self, change: Change):
@@ -210,7 +215,15 @@ class ReviewScreen(Screen[bool]):
         self.sub_title = f"{self.change.title}: go ahead?" if self.change.rows else "Nothing to change"
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
-        return action != "dismiss" or parameters != (True,) or bool(self.change.rows)
+        rows, packages = bool(self.change.rows), bool(self.change.packages)
+        if action == "dismiss" and parameters == ("packages",):
+            return packages
+        return {"go": rows and not packages, "go_without": rows and packages}.get(action, True)
+
+    def action_go(self) -> None:
+        self.dismiss("go")
+
+    action_go_without = action_go
 
 
 class ScreenProgress(Progress):
@@ -623,7 +636,12 @@ class MainScreen(Screen[None]):
         try:
             with locked(self.paths):
                 change = await in_thread(prepare)
-                if ran := await self.app.push_screen_wait(ReviewScreen(change)):
+                answer = await self.app.push_screen_wait(ReviewScreen(change))
+                if answer == "packages":
+                    with self.app.suspend():
+                        install_packages(change.packages)
+                    change = await in_thread(prepare)
+                if ran := bool(answer):
                     await self.app.push_screen_wait(RunScreen(change))
         except (DotError, OSError) as e:
             self.notify(str(e), severity="error", timeout=15)
