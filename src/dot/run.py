@@ -46,10 +46,13 @@ class Result:
     configs: list[LinkPlan] = field(default_factory=list)  # linked, or linked already
     failed_tools: list[str] = field(default_factory=list)
     failed_configs: list[str] = field(default_factory=list)
+    stopped: list[str] = field(default_factory=list)  # not started, because it was told to stop
 
 
 class Progress:
     """Told how each tool and config is going. The command line only needs the printed lines, so this does nothing."""
+
+    stopping = False  # set it to stop after the one being worked on
 
     def update(self, kind: str, name: str, worked: bool | None) -> None:
         """worked is None when it starts."""
@@ -82,6 +85,8 @@ def carry_out_and_report(
 ) -> int:
     result = carry_out_plans(plans, session, progress or Progress())
     show_next_steps(plans, result, session)
+    if result.stopped:
+        say(paint(f"Stopped before: {', '.join(result.stopped)}", RED))
     if result.failed_tools:
         say(paint(f"{not_done}: {', '.join(result.failed_tools)}", RED))
     if result.failed_configs:
@@ -141,6 +146,9 @@ def carry_out_plans(plans: Plans, session: Session, progress: Progress) -> Resul
         for plan in plans.tools:
             if not plan.changes:
                 continue
+            if progress.stopping:
+                result.stopped.append(plan.tool.name)
+                continue
             progress.update("tool", plan.tool.name, None)
             to = "to " if plan.action == "rollback" else ""
             say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {to}{plan.version}", BOLD))
@@ -157,6 +165,9 @@ def carry_out_plans(plans: Plans, session: Session, progress: Progress) -> Resul
             say(f"  {paint('done', GREEN)}")
         for plan in plans.configs:
             if plan.error:
+                continue
+            if progress.stopping:
+                result.stopped.append(plan.config.name)
                 continue
             progress.update("config", plan.config.name, None)
             was_done = plan.is_done

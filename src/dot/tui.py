@@ -6,6 +6,7 @@ It makes the same plans as the commands and carries them out with the same code.
 import asyncio
 import os
 import shutil
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -43,8 +44,11 @@ SOURCES = {
 }
 
 
-async def in_thread[T](do: Callable[[], T]) -> T:
-    """Do slow work without freezing the interface."""
+MUST_FINISH = "dot-change"  # the thread that's changing something
+
+
+async def in_thread[T](do: Callable[[], T], must_finish: bool = False) -> T:
+    """Do slow work without freezing the interface. dot can quit while it runs, unless it must finish."""
     loop = asyncio.get_running_loop()
     done: asyncio.Future[T] = loop.create_future()
 
@@ -65,7 +69,7 @@ async def in_thread[T](do: Callable[[], T]) -> T:
         with suppress(RuntimeError):  # the interface is gone
             loop.call_soon_threadsafe(finish, result, error)
 
-    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=run, name=MUST_FINISH if must_finish else None, daemon=not must_finish).start()
     return await done
 
 
@@ -199,6 +203,7 @@ class RunScreen(Screen[None]):
 
     BINDINGS = [
         Binding("enter,escape", "close", "Back to the list", priority=True),
+        Binding("escape", "stop", "Stop after this one", priority=True),
     ]
     AUTO_FOCUS = "#log"  # so j and k scroll it
 
@@ -222,13 +227,16 @@ class RunScreen(Screen[None]):
         self.carry_out()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
-        return action != "close" or self.finished
+        return {"close": self.finished, "stop": not self.finished}.get(action, True)
 
     @work
     async def carry_out(self) -> None:
-        try:
+        def do() -> None:
             with lines_to(lambda line: self.app.call_from_thread(self.log_line, line)):
-                await in_thread(lambda: self.change.carry_out(self.progress))
+                self.change.carry_out(self.progress)
+
+        try:
+            await in_thread(do, must_finish=True)
         except Exception as e:  # noqa: BLE001 - show what went wrong, and let them go back to the list
             self.log_line(paint(f"failed: {str(e) or type(e).__name__}", RED))
         self.finished = True
@@ -246,6 +254,10 @@ class RunScreen(Screen[None]):
 
     def action_close(self) -> None:
         self.dismiss()
+
+    def action_stop(self) -> None:
+        self.progress.stopping = True
+        self.sub_title = f"{self.change.title}: stopping after this one…"
 
 
 # --- the list ---------------------------------------------------------------------
@@ -468,11 +480,21 @@ class DotApp(App[None]):
     def get_default_screen(self) -> Screen:
         return MainScreen(self.paths)
 
+    @property
+    def is_working(self) -> bool:
+        return isinstance(self.screen, RunScreen) and not self.screen.finished
+
     def action_toggle_help(self) -> None:
         if self.screen.query("HelpPanel"):
             self.action_hide_help_panel()
         else:
             self.action_show_help_panel()
+
+    async def action_quit(self) -> None:
+        if self.is_working:
+            self.notify("Still working. Escape stops after this one, and then you can quit.", severity="warning")
+        else:
+            self.exit()
 
 
 def run_tui(paths: Paths) -> int:
@@ -482,4 +504,8 @@ def run_tui(paths: Paths) -> int:
     os.environ["SSH_ASKPASS_REQUIRE"] = "force"
     app = DotApp(paths)
     app.run()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if not any(thread.name == MUST_FINISH for thread in threading.enumerate()):
+        os._exit(app.return_code or 0)  # don't wait for version checks that are still running
     return app.return_code or 0
