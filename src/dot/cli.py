@@ -17,7 +17,7 @@ from dot.configs import (
     unlink_config,
 )
 from dot.errors import DotError
-from dot.output import BOLD, DIM, GREEN, paint, plural, print_table, say, warn
+from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import load_profile, load_state, locked, save_profile
 
@@ -120,29 +120,44 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
         check_configs(names, catalog)
         plans = plan_links([catalog.configs[name] for name in names], catalog, state, paths)
         show_plans(plans, paths)
-        if any(plan.moves for plan in plans) and not confirm("Go ahead?", args.yes):
+        if any(plan.moves for plan in plans if not plan.error) and not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
         backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
+        done, failed = [], [plan.config.name for plan in plans if plan.error]
         say()
         for plan in plans:
+            name = plan.config.name
+            if plan.error:
+                continue
             was_done = plan.is_done
-            link_config(plan, state, backups, paths)
-            say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
-        profile.configs += names
+            try:
+                link_config(plan, state, backups, paths)
+            except (DotError, OSError) as e:
+                failed.append(name)
+                say(f"{paint('failed', RED)} {name}: {e}")
+                continue
+            done.append(name)
+            say(f"{paint('already linked' if was_done else 'linked', GREEN)} {name}")
+        profile.configs += done
         save_profile(profile, paths)
-    return 0
+    if failed:
+        say(paint(f"Not linked: {', '.join(failed)}", RED))
+    return 1 if failed else 0
 
 
 def show_plans(plans: list[LinkPlan], paths: Paths) -> None:
     say(paint("Plan", BOLD))
     width = max(len(plan.config.name) for plan in plans)
     for plan in plans:
+        if plan.error:
+            say(f"  {paint('error', RED)} {plan.config.name}: {plan.error}")
+            continue
         detail = "already linked" if plan.is_done else short_destinations(plan.config, paths)
         say(f"  link  {plan.config.name:<{width}}  {paint(detail, DIM)}")
         for path in plan.removes:
             say(f"        removes {paths.tilde(path)}, which it no longer has")
-    if moves := [path for plan in plans for path in plan.moves]:
+    if moves := [path for plan in plans if not plan.error for path in plan.moves]:
         say(paint("Moved aside first (dot unlink puts them back)", BOLD))
         for path in moves:
             say(f"  {paths.tilde(path)} ({describe(path, paths)})")
@@ -169,12 +184,18 @@ def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
         if not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
+        failed = []
         for name in names:
-            unlink_config(name, state, paths)
+            try:
+                unlink_config(name, state, paths)
+            except OSError as e:
+                failed.append(name)
+                say(f"{paint('failed', RED)} {name}: {e}")
+                continue
             profile.configs = [c for c in profile.configs if c != name]
             say(f"unlinked {name}")
         save_profile(profile, paths)
-    return 0
+    return 1 if failed else 0
 
 
 def build_parser() -> argparse.ArgumentParser:

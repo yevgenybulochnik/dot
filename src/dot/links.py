@@ -68,6 +68,7 @@ def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths:
     """Make every wanted link, moving aside anything in the way that isn't a link dot made.
 
     Links dot made before but no longer wants go first, and what they replaced is put back.
+    `records` is updated after each link, so it's right even if a later one fails.
     """
     paths_wanted = {link.path for link in wanted}
     for record in [r for r in records if r.path not in paths_wanted]:
@@ -80,7 +81,12 @@ def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths:
             moved = None
             if occupied(link.path) and not (record and points_to(link.path, record.target)):
                 moved = move_aside(link.path, backups, paths)
-            make_symlink(link)
+            try:
+                make_symlink(link)
+            except BaseException:
+                if moved:
+                    shutil.move(moved, link.path)
+                raise
             if moved and backup and occupied(backup):
                 say(f"  an earlier copy is still at {paths.tilde(backup)}")
             backup = moved or backup

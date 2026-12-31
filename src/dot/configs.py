@@ -15,6 +15,8 @@ def wanted_links(config: Config, catalog: Catalog, paths: Paths) -> list[Link]:
     links: list[Link] = []
     for spec in config.links:
         source = catalog.folder / spec.source
+        if not source.exists():
+            raise DotError(f"{spec.source} isn't in {paths.tilde(catalog.folder)}")
         if not spec.each:
             links += [Link(destination, source) for destination in spec.destinations]
             continue
@@ -52,7 +54,10 @@ class ConfigStatus:
 
 def config_status(config: Config, catalog: Catalog, state: State, paths: Paths) -> ConfigStatus:
     name, records = config.name, state.configs.get(config.name)
-    wanted = wanted_links(config, catalog, paths)
+    try:
+        wanted = wanted_links(config, catalog, paths)
+    except DotError as e:
+        return ConfigStatus("! broken", str(e))
 
     def now(link: Link) -> str:
         if points_to(link.path, link.target):
@@ -102,6 +107,7 @@ class LinkPlan:
     links: list[Link] = field(default_factory=list)
     moves: list[Path] = field(default_factory=list)  # in the way: moved aside first
     removes: list[Path] = field(default_factory=list)  # links dot made that the config no longer has
+    error: str = ""
 
     @property
     def is_done(self) -> bool:
@@ -114,26 +120,40 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
         plan = LinkPlan(config)
         plans.append(plan)
         records = state.configs.get(config.name, [])
-        plan.links = wanted_links(config, catalog, paths)
-        wanted = {link.path for link in plan.links}
-        plan.removes = [r.path for r in records if r.path not in wanted]
-        leaving = [path for path in plan.removes if _is_dots(path, records)]
-        for link in plan.links:
-            if any(folder in leaving for folder in link.path.parents):
-                continue  # its folder is one of dot's own links, about to go
-            if occupied(link.path) and not points_to(link.path, link.target) and not _is_dots(link.path, records):
-                plan.moves.append(link.path)
+        try:
+            plan.links = wanted_links(config, catalog, paths)
+            wanted = {link.path for link in plan.links}
+            plan.removes = [r.path for r in records if r.path not in wanted]
+            leaving = [path for path in plan.removes if _is_dots(path, records)]
+            for link in plan.links:
+                if any(folder in leaving for folder in link.path.parents):
+                    continue  # its folder is one of dot's own links, about to go
+                if occupied(link.path) and not points_to(link.path, link.target) and not _is_dots(link.path, records):
+                    plan.moves.append(link.path)
+        except (DotError, OSError) as e:
+            plan.error = str(e)
     return plans
 
 
 def link_config(plan: LinkPlan, state: State, backups: Path, paths: Paths) -> None:
-    records = state.configs.setdefault(plan.config.name, [])
-    apply_links(plan.links, records, backups, paths)
-    save_state(state, paths)
+    name = plan.config.name
+    records = state.configs.setdefault(name, [])
+    try:
+        apply_links(plan.links, records, backups, paths)
+    finally:  # what did get linked is remembered, even if the rest failed
+        if not records:
+            del state.configs[name]
+        save_state(state, paths)
 
 
 def unlink_config(name: str, state: State, paths: Paths) -> None:
     """Works from dot's record alone, so a config that's gone from dot.toml can still be unlinked."""
-    for record in state.configs.pop(name):
-        remove_link(record, paths)
-    save_state(state, paths)
+    records = state.configs[name]
+    try:
+        for record in list(records):
+            remove_link(record, paths)
+            records.remove(record)
+    finally:
+        if not records:
+            del state.configs[name]
+        save_state(state, paths)
