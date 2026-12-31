@@ -13,6 +13,7 @@ from dot.paths import Paths
 
 FILE_NAME = "dot.toml"
 METHODS = ("github-release", "download", "uv-tool", "git", "system")
+RELEASES = ("github-release", "download")  # the ones where dot unpacks the files itself
 VERSION = r"(\d+\.\d+(?:\.\d+)?)"  # how to find it in what a command prints
 
 CONFIG_FIELDS = {"description": str, "links": dict, "requires": list}
@@ -222,6 +223,9 @@ def _tool_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
     for key in ("os", "arch"):
         if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
             yield f"{where}: {key} must map names to text in quotes"
+    for key in ("man", "completions"):
+        if entry.get(key) and method not in RELEASES:
+            yield f"{where} can't have {key}: only releases can"
     for pattern in entry.get("man", []):
         if not _is_inside(pattern):
             yield _not_inside(where, "man", pattern)
@@ -236,7 +240,7 @@ def _tool_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
 
 
 def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
-    if method in ("github-release", "download", "uv-tool") and not bins:
+    if method in (*RELEASES, "uv-tool") and not bins:
         yield f"{where} needs at least one bin"
     for command, path in bins.items():
         if not command or "/" in command or not isinstance(path, str):
@@ -246,7 +250,7 @@ def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
 
 
 def _skill_mistakes(where: str, method: str, skills: dict) -> Iterator[str]:
-    if skills and method not in ("github-release", "download", "git"):
+    if skills and method not in (*RELEASES, "git"):
         yield f"{where} can't have skills: only releases and git tools can"
         return
     for name, source in skills.items():
