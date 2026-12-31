@@ -411,3 +411,16 @@ def test_system_packages_first(apt, tui, home, terminal):
     tui(steps)
     assert terminal == ["$ sudo apt install extra\n  done\n\n"]
     assert (home / "ran").read_text() == "sudo apt install extra\n"
+
+
+def test_only_system_packages(apt, tui, home, terminal):
+    async def steps(s: Screen) -> None:
+        await s.press("j")
+        await s.review("i")
+        assert "enter" not in s.keys and s.keys["S"] == "Install them"
+        await s.press("S")
+        await s.loaded()  # nothing else to do, so it's back at the list
+        assert "Installed extra" in s.messages and "system" in s.rows()["extra"]
+
+    tui(steps)
+    assert len(terminal) == 1 and not (home / ".local/bin/demo").exists()
