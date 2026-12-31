@@ -1,48 +1,13 @@
 """Tools that aren't GitHub releases: uv tools, git checkouts, system packages and Go."""
 
-import os
 import subprocess
 
-import pytest
 from fake_github import NVM, program, row, tar
 
 from dot import system
 from dot.methods import packages
 
-UV = """#!/bin/sh
-# Stands in for uv: a file per tool in ~/uv-tools, holding its version.
-tools=$HOME/uv-tools bin=$HOME/.local/bin
-mkdir -p "$tools" "$bin"
-echo "$*" >> "$HOME/uv-log"
-case "$2" in
-list) for f in "$tools"/*; do [ -f "$f" ] && echo "$(basename "$f") v$(cat "$f")" && echo "- command"; done ;;
-dir) echo "$bin" ;;
-install)
-    case "$4" in
-    *==*) name=${4%%==*} version=${4#*==} ;;
-    *@latest) name=${4%@latest} version=1.5 ;;
-    esac
-    [ "$version" = 99 ] && echo "error: there is no version of $name==99" >&2 && exit 1
-    echo "$version" > "$tools/$name"
-    printf '#!/bin/sh\\necho %s %s\\n' "$name" "$version" > "$bin/$name" && chmod +x "$bin/$name" ;;
-uninstall) rm "$tools/$3" "$bin/$3" ;;
-esac
-exit 0
-"""
-
-
 # --- uv ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def uv(dot, home, github, monkeypatch):
-    (home / "fake").mkdir()
-    (home / "fake/uv").write_text(UV)
-    (home / "fake/uv").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{home}/fake:{os.environ['PATH']}")
-    github.pypi["lint"] = "1.5"
-    dot.toml('[tool.lint]\nmethod = "uv-tool"\npackage = "lint"\n')
-    return dot
 
 
 def test_uv_tool(uv, home, github):

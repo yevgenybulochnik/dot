@@ -1,7 +1,8 @@
+import os
 from pathlib import Path
 
 import pytest
-from fake_github import DEMO, FakeGitHub, Repo, demo
+from fake_github import DEMO, UV, FakeGitHub, Repo, demo
 
 from dot import net, system
 from dot.cli import main
@@ -126,3 +127,14 @@ def repo(dot, home, tmp_path, github) -> Repo:
     repo.commit("not released")
     github.release("me/nvm", "v1.1", {})
     return repo
+
+
+@pytest.fixture
+def uv(dot, home, github, monkeypatch):
+    (home / "fake").mkdir()
+    (home / "fake/uv").write_text(UV)
+    (home / "fake/uv").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{home}/fake:{os.environ['PATH']}")
+    github.pypi["lint"] = "1.5"
+    dot.toml('[tool.lint]\nmethod = "uv-tool"\npackage = "lint"\n')
+    return dot

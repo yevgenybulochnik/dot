@@ -42,6 +42,7 @@ class FakeGitHub:
         self.latest: dict[str, str] = {}
         self.pre_releases: set[str] = set()  # tags
         self.pypi: dict[str, str] = {}  # package -> latest version
+        self.pypi_files: dict[str, dict[str, list[dict]]] = {}  # package -> version -> its files
         self.go: dict[str, bytes] = {}  # version -> its Linux build, newest first
         self.digests = True
         self.corrupt = False  # serve files that don't match their checksum
@@ -77,10 +78,10 @@ class FakeGitHub:
     def answer(self, path: str) -> tuple[int, dict[str, str], bytes]:
         parts = path.strip("/").split("/")
         if parts[0] == "pypi":
-            found = parts[1] in self.pypi
-            return (
-                (200, {}, json.dumps({"info": {"version": self.pypi[parts[1]]}}).encode()) if found else (404, {}, b"")
-            )
+            if parts[1] not in self.pypi:
+                return 404, {}, b""
+            package = {"info": {"version": self.pypi[parts[1]]}, "releases": self.pypi_files.get(parts[1], {})}
+            return 200, {}, json.dumps(package).encode()
         if parts[0] == "dl" and parts[1].startswith("?"):
             newest = list(self.go.items())[: None if "include=all" in parts[1] else 1]
             return 200, {}, json.dumps([self._go_release(*release) for release in newest]).encode()
@@ -130,7 +131,11 @@ class FakeGitHub:
     def _go_release(version: str, data: bytes) -> dict:
         file = {"os": "linux", "arch": "amd64", "kind": "archive", "filename": f"{version}.tgz", "size": len(data)}
         source = {"os": "", "arch": "", "kind": "source", "filename": "src", "sha256": "", "size": 0}
-        return {"version": version, "files": [source, file | {"sha256": hashlib.sha256(data).hexdigest()}]}
+        return {
+            "version": version,
+            "stable": "rc" not in version,
+            "files": [source, file | {"sha256": hashlib.sha256(data).hexdigest()}],
+        }
 
     def asked(self, start: str) -> int:
         return sum(path.startswith(start) for path, _ in self.requests)
@@ -187,3 +192,25 @@ class Repo:
 
 
 NVM = '[tool.nvm]\nmethod = "git"\nrepo = "me/nvm"\nsetup = \'echo "$PWD" > set-up\'\nelsewhere = ["~/.nvm"]\n'
+
+
+UV = """#!/bin/sh
+# Stands in for uv: a file per tool in ~/uv-tools, holding its version.
+tools=$HOME/uv-tools bin=$HOME/.local/bin
+mkdir -p "$tools" "$bin"
+echo "$*" >> "$HOME/uv-log"
+case "$2" in
+list) for f in "$tools"/*; do [ -f "$f" ] && echo "$(basename "$f") v$(cat "$f")" && echo "- command"; done ;;
+dir) echo "$bin" ;;
+install)
+    case "$4" in
+    *==*) name=${4%%==*} version=${4#*==} ;;
+    *@latest) name=${4%@latest} version=1.5 ;;
+    esac
+    [ "$version" = 99 ] && echo "error: there is no version of $name==99" >&2 && exit 1
+    echo "$version" > "$tools/$name"
+    printf '#!/bin/sh\\necho %s %s\\n' "$name" "$version" > "$bin/$name" && chmod +x "$bin/$name" ;;
+uninstall) rm "$tools/$3" "$bin/$3" ;;
+esac
+exit 0
+"""
