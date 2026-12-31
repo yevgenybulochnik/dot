@@ -456,3 +456,31 @@ def test_system_packages_that_fail(apt, tui, home, terminal, monkeypatch):
 
     tui(steps)
     assert (home / "ran").read_text() == "sudo apt install extra\n" * 2
+
+
+def test_reviewing_again_when_there_is_more_to_do(apt, tui, home, terminal, monkeypatch):
+    # Nothing dot could plan before, like a git tool on a machine without git.
+    new = '[tool.new]\nrepo = "me/demo"\nasset = "demo-*-linux-amd64.tar.gz"\nbin = { new = "demo" }\n'
+    toml = DEMO + 'requires = ["new"]\n' + new
+    monkeypatch.setattr("dot.tui.install_packages", lambda command: apt.toml(toml))
+
+    async def steps(s: Screen) -> None:
+        await s.review("i")
+        text = await s.review_again("S")
+        assert text.startswith("There's more to do now that the system packages are here.")
+        assert "install  new" in text and "S" not in s.keys
+
+    tui(steps)
+    assert not (home / ".local/bin/demo").exists()
+
+
+def test_system_packages_that_are_still_missing(apt, tui, home, terminal, monkeypatch):
+    monkeypatch.setattr("dot.tui.install_packages", lambda command: None)
+
+    async def steps(s: Screen) -> None:
+        await s.review("i")
+        text = await s.review_again("S")
+        assert text.startswith("apt finished, but dot still can't find extra") and "Installed" not in s.messages
+        assert "installing demo 1.1" in await s.go()
+
+    tui(steps)
