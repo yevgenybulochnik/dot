@@ -3,6 +3,8 @@
 import pytest
 from fake_github import DEMO, demo, row, run
 
+from dot import tools
+
 
 def test_upgrade(ready, home, github):
     assert "not installed: dot install demo" in ready("upgrade", "demo")
@@ -136,6 +138,28 @@ def test_sync_repairs_and_then_has_nothing_to_do(ready, home, github):
     ready.toml(SYNC.replace("[config", 'pin = "1.0"\n[config'))
     ready("sync", "--yes")
     assert run(home) == "demo 1.0"
+
+
+def test_tools_that_were_only_required_are_not_remembered(ready, home, paths):
+    app = '[tool.app]\nrepo = "me/demo"\nasset = "demo-*-linux-amd64.tar.gz"\nbin = { app = "demo" }\n'
+    ready.toml(DEMO + app + 'requires = ["demo"]\n')
+    ready("install", "app", "--yes")
+    assert run(home, "app") == run(home) == "demo 1.1"
+    assert 'tools = ["app"]' in paths.profile.read_text()
+
+
+def test_ctrl_c_keeps_what_was_done(ready, home, github, paths, monkeypatch):
+    ready.toml(DEMO + '[tool.last]\nrepo = "me/demo"\nasset = "demo-*-linux-amd64.tar.gz"\nbin = { last = "demo" }\n')
+    carry_out = tools.carry_out
+
+    def stop_at_last(plan, *args):
+        if plan.tool.name == "last":
+            raise KeyboardInterrupt
+        carry_out(plan, *args)
+
+    monkeypatch.setattr("dot.run.carry_out", stop_at_last)
+    ready("install", "--all", "--yes", code=130)
+    assert run(home) == "demo 1.1" and 'tools = ["demo"]' in paths.profile.read_text()
 
 
 @pytest.mark.parametrize("command", ["upgrade", "rollback", "install", "uninstall", "hold"])
