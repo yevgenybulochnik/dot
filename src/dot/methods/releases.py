@@ -87,19 +87,24 @@ class Release(Method):
         current = self.files_of(tool, paths)
         return [Link(paths.bin / name, current / file) for name, file in tool.bins.items()]
 
+    def unwritten_skills(self, tool: Tool, paths: Paths) -> dict[str, str]:
+        commands = {name: source["cmd"] for name, source in tool.skills.items() if not isinstance(source, str)}
+        folder = self.files_of(tool, paths) / ".dot/skills"
+        return {name: cmd for name, cmd in commands.items() if _read(folder / f"{name}.cmd") != cmd}
+
     def write_skills(self, tool: Tool, paths: Paths) -> None:
         files = self.files_of(tool, paths)
-        for name, source in tool.skills.items():
-            file = files / ".dot/skills" / name / SKILL
-            if isinstance(source, str) or file.exists():
-                continue
-            worked, out, error = system.try_run(_own_command(tool, files, source["cmd"]), timeout=30)
+        for name, cmd in self.unwritten_skills(tool, paths).items():
+            folder = files / ".dot/skills" / name
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir(parents=True)
+            worked, out, error = system.try_run(_own_command(tool, files, cmd), timeout=30)
             if worked and out.startswith("---"):  # every skill does, and a version without one may print anything
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(out)
+                (folder / SKILL).write_text(out)
             else:
-                problem = f"{source['cmd']} didn't print one" if worked else error.splitlines()[0]
+                problem = f"{cmd} didn't print one" if worked else error.splitlines()[0]
                 warn(f"{tool.name} has no skill {name}: {problem}")
+            folder.with_name(f"{name}.cmd").write_text(cmd)  # also when it has none, so dot doesn't keep trying
 
     def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
         return super().all_links(tool, paths) + _extra_links(tool, paths)
@@ -297,6 +302,10 @@ def _own_command(tool: Tool, files: Path, command: str) -> list[str | Path]:
     """A command line from dot.toml, run with the program in this release instead of the one on PATH."""
     program, *args = shlex.split(command)
     return [files / tool.bins.get(program, program), *args]
+
+
+def _read(file: Path) -> str | None:
+    return file.read_text() if file.is_file() else None
 
 
 def _write_completions(tool: Tool, files: Path) -> None:

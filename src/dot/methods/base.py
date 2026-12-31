@@ -43,6 +43,7 @@ class Installed:
     source: str  # dot, broken (dot's, but damaged), uv (but not by dot), system, other or missing
     version: str | None = None
     note: str = ""
+    skills_changed: bool = False  # its skills aren't linked as in dot.toml
 
 
 class Method:
@@ -116,16 +117,23 @@ class Method:
             for folder in paths.skills
         ]
 
+    def unwritten_skills(self, tool: Tool, paths: Paths) -> dict[str, str]:
+        """The skills that the version in use prints and dot hasn't saved yet, with the command for each."""
+        return {}
+
     def write_skills(self, tool: Tool, paths: Paths) -> None:
-        """Save the skills that the version in use prints."""
+        """Save those."""
+
+    def found_skill_links(self, tool: Tool, paths: Paths) -> list[Link]:
+        """The links for the skills that the version in use really has."""
+        return [link for link in self.skill_links(tool, paths) if (link.target / SKILL).is_file()]
 
     def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
         """Every link for the version in use."""
         for name, source in tool.skills.items():
             if isinstance(source, str) and not (self.files_of(tool, paths) / source / SKILL).is_file():
                 warn(f"{tool.name} has no skill {name}: there's no {SKILL} in {source}")
-        skills = [link for link in self.skill_links(tool, paths) if (link.target / SKILL).is_file()]
-        return self.command_links(tool, paths) + skills
+        return self.command_links(tool, paths) + self.found_skill_links(tool, paths)
 
     def problem_running(self, tool: Tool, paths: Paths) -> str | None:
         return None

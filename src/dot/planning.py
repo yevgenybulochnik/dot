@@ -60,6 +60,9 @@ def install_or_upgrade(names: list[str], session: Session) -> Plans:
 
     ready = [tool.name for tool in tools if is_ready(tool)]
     plans = _upgrades(ready, session, asked=False) if ready else []
+    # An upgrade links the skills in dot.toml too. Without one, installing it again does.
+    plans = [plan for plan in plans if plan.action != "keep" or not installed[plan.tool.name].skills_changed]
+    ready = [plan.tool.name for plan in plans]
     if rest := [name for name in names if name not in ready]:
         plans = [plan for plan in _installs(dict.fromkeys(rest), session) if plan.tool.name not in ready] + plans
     return Plans(plans, system=_system_packages(plans), remember=True)

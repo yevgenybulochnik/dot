@@ -53,12 +53,24 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
     links = method.command_links(tool, paths)
     if not all(points_to(link.path, link.target) for link in links):
         return Installed("broken", version, f"its links are missing: dot install {tool.name} repairs it")
-    note, exe = "", shutil.which(tool.command) if tool.bins else None
+    notes, exe = [], shutil.which(tool.command) if tool.bins else None
     if tool.bins and not exe:
-        note = f"{paths.tilde(paths.bin)} is not on PATH"
+        notes.append(f"{paths.tilde(paths.bin)} is not on PATH")
     elif links and Path(exe) != links[0].path:
-        note = f"{paths.tilde(exe)} comes before it on PATH"
-    return Installed("dot", version, note)
+        notes.append(f"{paths.tilde(exe)} comes before it on PATH")
+    if changed := _skills_changed(tool, record, paths):
+        notes.append(f"its skills aren't linked as in {FILE_NAME}: dot install {tool.name} changes that")
+    return Installed("dot", version, "; ".join(notes), changed)
+
+
+def _skills_changed(tool: Tool, record: ToolRecord, paths: Paths) -> bool:
+    method = METHODS[tool.method]
+    links, linked = (
+        method.found_skill_links(tool, paths),
+        {r.path for r in record.links if r.path.parent in paths.skills},
+    )
+    as_wanted = {link.path for link in links} == linked and all(points_to(link.path, link.target) for link in links)
+    return not as_wanted or bool(method.unwritten_skills(tool, paths))
 
 
 def _changed_method(tool: Tool, record: ToolRecord) -> str:
@@ -235,6 +247,8 @@ def _plan_install(
             plan.action, plan.note = "adopt", f"uv already has {now}, and dot will manage it from now on"
         elif installed.source == "broken":
             plan.action, plan.note = "relink", "puts its links back"
+        elif installed.skills_changed:
+            plan.action, plan.note = "relink", f"links its skills as in {FILE_NAME}"
         else:
             plan.note = f"{now} is already installed"
         return
