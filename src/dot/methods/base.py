@@ -29,6 +29,7 @@ class Step:
 
     version: str
     detail: str  # for the plan
+    exact: bool = True  # this version was asked for, not just the latest
     asset: Asset | None = None  # releases: the file to download
 
 
@@ -41,6 +42,9 @@ class Installed:
 
 class Method:
     installs = True  # False when dot can only say how to install it
+
+    def refresh(self) -> None:
+        """Forget anything kept from an earlier look at what's installed."""
 
     def source(self, tool: Tool) -> str | None:
         """Where the latest version comes from, as a name for the cache. None when dot can't tell."""
@@ -83,6 +87,10 @@ class Method:
 
     def problem_running(self, tool: Tool, paths: Paths) -> str | None:
         return None
+
+    def removal(self, name: str, record: ToolRecord, paths: Paths) -> str:
+        """What uninstalling does, for the plan."""
+        return f"deletes {paths.tilde(folder_of(name, paths))} and everything in it"
 
     def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
         if (folder := folder_of(name, paths)).exists():

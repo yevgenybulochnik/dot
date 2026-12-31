@@ -58,6 +58,8 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
 
 
 def detect_all(tools: list[Tool], state: State, paths: Paths) -> dict[str, Installed]:
+    for method in METHODS.values():
+        method.refresh()
     with ThreadPoolExecutor(8) as pool:
         found = pool.map(lambda tool: detect(tool, state, paths), tools)
         return {tool.name: installed for tool, installed in zip(tools, found, strict=True)}

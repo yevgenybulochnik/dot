@@ -64,6 +64,7 @@ class Tool:
     pin: str | None  # stay on this version
     man: tuple[str, ...]  # patterns for the man pages in the release
     completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
+    package: str  # uv-tool: its name on PyPI
 
     @property
     def command(self) -> str:
@@ -167,11 +168,10 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     if method == "git" and ("url" in entry) == ("repo" in entry):
         raise DotError(f"{where} needs a url or a repo (one of them)")
     bins = _bins(where, entry.get("bin", [] if method == "git" or "lib" in entry else [name]))
-    if method == "github-release":
-        if missing := [key for key in ("repo", "asset") if key not in entry]:
-            raise DotError(f"{where} needs {' and '.join(missing)} to install it from GitHub releases")
-        if not bins:
-            raise DotError(f"{where} needs at least one bin")
+    if method == "github-release" and (missing := [key for key in ("repo", "asset") if key not in entry]):
+        raise DotError(f"{where} needs {' and '.join(missing)} to install it from GitHub releases")
+    if method in ("github-release", "uv-tool") and not bins:
+        raise DotError(f"{where} needs at least one bin")
     if "repo" in entry and not re.fullmatch(r"[\w.-]+/[\w.-]+", entry["repo"]):
         raise DotError(f'{where}: repo must be "owner/name", as on GitHub')
     for key in ("os", "arch"):
@@ -217,6 +217,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         pin=entry.get("pin"),
         man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
         completions=entry.get("completions", {}),
+        package=entry.get("package", name),
     )
 
 

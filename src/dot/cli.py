@@ -307,6 +307,7 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
         for name in names:
             tool = state.tools[name]
             say(f"  {name} {tool.version}")
+            say(paint(f"    {METHODS[tool.method].removal(name, tool, paths)}", DIM))
             if users := linked_configs_that_need(name, state, paths):
                 say(f"    still needed by {plural(len(users), 'linked config')}: {', '.join(users)}")
             for record in tool.links:
@@ -320,7 +321,7 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
             try:
                 uninstall(name, state, paths)
                 say(f"uninstalled {name}")
-            except OSError as e:
+            except (DotError, OSError) as e:
                 failed.append(name)
                 say(f"{paint('failed', RED)} {name}: {e}")
                 continue

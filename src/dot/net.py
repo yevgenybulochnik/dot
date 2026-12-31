@@ -81,12 +81,19 @@ def latest_tag(repo: str) -> str:
     return urllib.parse.unquote(location.rsplit("/releases/tag/", 1)[1])
 
 
+def _get_json(url: str, token: str | None = None):
+    try:
+        with _open(url, token=token) as response:
+            return json.load(response)
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise DotError(f"can't read the answer from {url}: {e}") from None
+
+
 def release_assets(repo: str, tag: str) -> list[dict] | None:
     """The files of a release, or None if there's no release with that tag."""
     url = f"{GITHUB_API}/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
     try:
-        with _open(url, token=github_token()) as response:
-            return json.load(response)["assets"]
+        return _get_json(url, token=github_token())["assets"]
     except HttpError as e:
         if e.code == 404:
             return None
@@ -95,8 +102,15 @@ def release_assets(repo: str, tag: str) -> list[dict] | None:
         if e.code in (403, 429):
             raise DotError("GitHub's request limit is used up: run gh auth login or set GITHUB_TOKEN") from None
         raise
-    except (OSError, http.client.HTTPException, ValueError) as e:
-        raise DotError(f"can't read the release {tag} of {repo}: {e}") from None
+
+
+def pypi_latest(package: str) -> str:
+    try:
+        return _get_json(f"{PYPI}/pypi/{package}/json")["info"]["version"]
+    except HttpError as e:
+        if e.code == 404:
+            raise DotError(f"PyPI has no package {package}") from None
+        raise
 
 
 def download(url: str, to: Path, sha256: str | None, size: int | None) -> None:

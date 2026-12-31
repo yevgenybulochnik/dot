@@ -1,0 +1,83 @@
+"""Python tools: uv keeps them and puts their commands on PATH, and dot tells it what to do."""
+
+import re
+import shutil
+import threading
+from pathlib import Path
+
+from packaging.utils import canonicalize_name
+
+from dot import net
+from dot.catalog import Tool
+from dot.errors import DotError
+from dot.methods.base import Method, Step
+from dot.paths import Paths
+from dot.state import ToolRecord
+from dot.system import run, try_run
+
+
+class UvTool(Method):
+    def __init__(self):
+        self._list: dict[str, str] | None = None  # kept, as every uv tool asks for it
+        self._lock = threading.Lock()
+
+    def refresh(self) -> None:
+        self._list = None
+
+    def source(self, tool: Tool) -> str:
+        return f"pypi:{_name(tool.package)}"
+
+    def fetch_latest(self, tool: Tool) -> str:
+        return net.pypi_latest(_name(tool.package))
+
+    def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
+        return self._versions().get(_name(tool.package))
+
+    def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
+        if not shutil.which("uv"):
+            raise DotError("uv isn't on PATH, and dot needs it to install Python tools")
+        if _name(tool.package) not in self._versions():
+            folder = Path(run(["uv", "tool", "dir", "--bin"], timeout=30).strip())
+            for command in tool.bins:
+                if (folder / command).exists():
+                    where = paths.tilde(folder / command)
+                    raise DotError(f"{where} is there already and uv won't replace it: move it away first")
+        return Step(version, f"uv tool install {_spec(tool, version, exact=not latest)}", exact=not latest)
+
+    def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
+        try:
+            run(["uv", "tool", "install", "--quiet", _spec(tool, step.version, step.exact)], timeout=900)
+        finally:
+            self.refresh()
+        if version := self._versions().get(_name(tool.package)):
+            return version  # not always the newest on PyPI, which can need another Python
+        raise DotError(f"uv tool list doesn't have {tool.package} after installing it")
+
+    def record(self, tool: Tool, version: str) -> ToolRecord:
+        return ToolRecord(tool.method, version, package=_name(tool.package))
+
+    def removal(self, name: str, record: ToolRecord, paths: Paths) -> str:
+        return f"uv tool uninstall {record.package}"
+
+    def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
+        try:
+            run(["uv", "tool", "uninstall", record.package], timeout=60)
+        finally:
+            self.refresh()
+
+    def _versions(self) -> dict[str, str]:
+        with self._lock:
+            if self._list is None:
+                _, out, _ = try_run(["uv", "tool", "list"], timeout=60)
+                self._list = {m[1]: m[2] for m in re.finditer(r"^([\w.-]+) v(\S+)", out, re.MULTILINE)}
+            return self._list
+
+
+def _name(package: str) -> str:
+    """The package's name as uv and PyPI write it, without extras."""
+    return canonicalize_name(package.partition("[")[0])
+
+
+def _spec(tool: Tool, version: str, exact: bool) -> str:
+    """What to ask uv for. @latest also lifts the exact version uv remembers from an earlier TOOL@VERSION."""
+    return f"{tool.package}=={version}" if exact else f"{tool.package}@latest"

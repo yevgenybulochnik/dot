@@ -1,8 +1,11 @@
 """This machine: its OS and CPU, and running other programs."""
 
 import platform
+import shlex
 import subprocess
 from pathlib import Path
+
+from dot.errors import DotError
 
 OS = {"Linux": "linux", "Darwin": "macos"}.get(platform.system(), platform.system().lower())
 ARCH = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
@@ -11,8 +14,26 @@ ARCH = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), p
 def try_run(command: list[str | Path], timeout: int) -> tuple[bool, str, str]:
     """Whether a command worked, with its output and errors. It never waits for input."""
     try:
-        result = subprocess.run(command, check=False, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+        result = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+        )
     except (OSError, subprocess.SubprocessError) as e:
         return False, "", str(e)
     out, err = result.stdout.decode(errors="replace"), result.stderr.decode(errors="replace")
     return result.returncode == 0, out, err.strip() or f"exit code {result.returncode}"
+
+
+def run(command: list[str | Path], timeout: int) -> str:
+    """A command's output. If it fails, the error says why."""
+    worked, out, error = try_run(command, timeout)
+    if not worked:
+        raise DotError(f"{shlex.join(map(str, command))} failed:\n{last_lines(error)}")
+    return out
+
+
+def last_lines(text: str, most: int = 8) -> str:
+    return "\n".join(f"    {line}" for line in text.strip().splitlines()[-most:])

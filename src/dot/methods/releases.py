@@ -63,7 +63,7 @@ class Release(Method):
         asset = self.find_asset(tool, version, latest)
         size = f", {asset.size / 1e6:.1f} MB" if asset.size else ""
         warning = "" if asset.sha256 else ", no checksum to check it against"
-        return Step(version, f"{asset.name}{size}{warning}", asset=asset)
+        return Step(version, f"{asset.name}{size}{warning}", exact=not latest, asset=asset)
 
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
         download_and_unpack(tool, step.version, step.asset, paths)
