@@ -122,3 +122,15 @@ def test_a_script_piped_to_bash_is_not_input_for_apt():
         [sys.executable, "-c", dot], input=b"the rest of bootstrap.sh", capture_output=True, check=False
     )
     assert (result.stdout, result.returncode) == (b"", 0)
+
+
+def test_brew_needs_no_sudo(apt, home, monkeypatch):
+    monkeypatch.setattr(system, "OS", "macos")
+    (home / "fake/apt").rename(home / "fake/brew")
+    apt.toml(
+        '[tool.extra]\nmethod = "system"\nbrew = "extra"\n[tool.nope-cc]\nmethod = "system"\nmacos = "xcode-select -i"\n'
+    )
+    out = apt("install", "extra", "nope-cc", "--system", "--yes", code=1)
+    assert "System packages\n  brew install extra\n" in out and "$ brew install extra\n  done" in out
+    assert "To install the system packages, run:\n  xcode-select -i\nNot installed: nope-cc" in out  # it opens a window
+    assert not (home / "ran").exists()
