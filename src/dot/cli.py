@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dot import planning
 from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
+from dot.completion import ASK, suggest
 from dot.configs import config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.history import FROM_BEFORE, history
@@ -320,7 +321,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     parser = build_parser()
+    if argv[:1] == [ASK]:
+        for word, text in suggest(parser, argv[1:], Paths.from_env()).items():
+            print(f"{word}\t{text}")
+        return 0
     args = parser.parse_args(argv)
     try:
         if not hasattr(args, "func"):
