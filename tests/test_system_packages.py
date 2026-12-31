@@ -62,3 +62,12 @@ def test_asks_once_unless_there_is_more_to_do(apt, home, repo, answers, monkeypa
     (home / "fake/git").unlink()
     assert "install  nvm 1.1" in apt("install", "nvm", "--system", "--yes")
     assert (home / ".local/share/dot/nvm/file").read_text() == "two"
+
+
+def test_only_system_packages(apt, home):
+    out = apt("install", "extra", "--system", "--yes")
+    assert out == "System packages (needs sudo)\n  sudo apt install -y extra\n\n$ sudo apt install -y extra\n  done\n\n"
+    apt.toml('[tool.lib]\nmethod = "system"\nlib = "nope"\napt = "libnope1"\n[tool.odd]\nmethod = "system"\n')
+    out = apt("install", "lib", "odd", "--system", "--yes", code=1)
+    assert "Plan\n  skip     odd" in out and "install odd with your package manager" in out
+    assert "warning: that finished, but dot still can't find lib" in out and "Not installed: lib, odd" in out
