@@ -5,6 +5,7 @@ import platform
 import shlex
 import signal
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -45,9 +46,11 @@ def run(command: list[str | Path], timeout: int, env: dict[str, str] | None = No
 
 def run_here(command: list[str]) -> bool:
     """Run a program in dot's own terminal, so it can ask for things and show its output. Returns whether it worked."""
+    # In curl ... | bash, what's left of the script is waiting on stdin. sudo asks on the terminal itself.
+    stdin = None if sys.stdin.isatty() else subprocess.DEVNULL
     try:
         with ignoring_ctrl_c():
-            return subprocess.run(command, check=False).returncode == 0
+            return subprocess.run(command, check=False, stdin=stdin).returncode == 0
     except OSError as e:
         raise DotError(f"can't run {command[0]}: {e}") from None
 
