@@ -12,6 +12,7 @@ from dot.configs import (
     config_status,
     describe,
     link_config,
+    missing_tools,
     plan_links,
     short_destinations,
     unlink_config,
@@ -85,7 +86,9 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     rows = []
     for name, status in statuses.items():
         config = catalog.configs[name]
-        rows.append([name, status.label, short_destinations(config, paths), status.note])
+        needs = missing_tools(config, catalog, paths)
+        note = "; ".join(x for x in (status.note, needs and f"needs {', '.join(needs)}") if x)
+        rows.append([name, status.label, short_destinations(config, paths), note])
     if rows:
         print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
     if args.names:
@@ -141,6 +144,9 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
             say(f"{paint('already linked' if was_done else 'linked', GREEN)} {name}")
         profile.configs += done
         save_profile(profile, paths)
+    for name in done:
+        if needs := missing_tools(catalog.configs[name], catalog, paths):
+            say(f"{name} needs tools that aren't installed: {', '.join(needs)}")
     if failed:
         say(paint(f"Not linked: {', '.join(failed)}", RED))
     return 1 if failed else 0

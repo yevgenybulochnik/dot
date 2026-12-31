@@ -41,6 +41,10 @@ class Paths:
     def backups(self) -> Path:
         return self.state / "backups"
 
+    @property
+    def tools(self) -> Path:
+        return self.data / "dot"
+
     def expand(self, text: str) -> Path:
         """An absolute path from one written with ~, {config} or {data}."""
         for start, folder in (("~", self.home), ("{config}", self.config), ("{data}", self.data)):

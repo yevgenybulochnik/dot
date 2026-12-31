@@ -46,7 +46,11 @@ class Tool:
     name: str
     method: str
     description: str
+    bins: tuple[str, ...]  # the commands it provides
     requires: tuple[str, ...]
+    lib: str | None  # a system library: looked up instead of a command
+    only: str | None  # the one OS that needs it
+    elsewhere: tuple[Path, ...]  # git: other folders where a checkout counts as installed
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,20 @@ class Catalog:
     tools: dict[str, Tool]
     configs: dict[str, Config]
 
+    def needed_tools(self, config: Config) -> list[str]:
+        """Every tool a config needs and what those need in turn, dependencies first."""
+        found: list[str] = []
+
+        def visit(name: str) -> None:
+            if name not in found:
+                for dep in self.tools[name].requires:
+                    visit(dep)
+                found.append(name)
+
+        for name in config.requires:
+            visit(name)
+        return found
+
 
 def load_catalog(folder: Path, paths: Paths) -> Catalog:
     file = folder / FILE_NAME
@@ -93,7 +111,7 @@ def _parse(data: dict, folder: Path, paths: Paths) -> Catalog:
             raise DotError(f"use [tool.NAME] or [config.NAME], not [{section}]")
         if not isinstance(entries, dict) or not all(isinstance(e, dict) for e in entries.values()):
             raise DotError(f"[{section}] needs a name: [{section}.NAME]")
-    tools = {name: _tool(name, entry) for name, entry in data.get("tool", {}).items()}
+    tools = {name: _tool(name, entry, paths) for name, entry in data.get("tool", {}).items()}
     configs = {name: _config(name, entry, paths) for name, entry in data.get("config", {}).items()}
     for kind, entries in (("tool", tools), ("config", configs)):
         for entry in entries.values():
@@ -115,7 +133,7 @@ def _check_fields(where: str, entry: dict, fields: dict) -> None:
             raise DotError(f"{where}: {key} must be a list of text in quotes")
 
 
-def _tool(name: str, entry: dict) -> Tool:
+def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     where = f"tool {name}"
     _check_fields(where, entry, TOOL_FIELDS)
     method = entry.get("method", "github-release")
@@ -123,11 +141,16 @@ def _tool(name: str, entry: dict) -> Tool:
         raise DotError(f"{where} has an unknown method, {method} (use one of {', '.join(METHODS)})")
     if method == "git" and ("url" in entry) == ("repo" in entry):
         raise DotError(f"{where} needs a url or a repo (one of them)")
+    bins = entry.get("bin", [] if method == "git" or "lib" in entry else [name])
     return Tool(
         name=name,
         method=method,
         description=entry.get("description", ""),
+        bins=tuple(bins) if isinstance(bins, dict) else tuple(PurePosixPath(b).name for b in bins),
         requires=tuple(entry.get("requires", [])),
+        lib=entry.get("lib"),
+        only=entry.get("only"),
+        elsewhere=tuple(_expand(where, folder, paths) for folder in entry.get("elsewhere", [])),
     )
 
 

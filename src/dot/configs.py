@@ -8,6 +8,7 @@ from dot.errors import DotError
 from dot.links import Link, apply_links, is_inside, occupied, points_to, remove_link
 from dot.paths import Paths
 from dot.state import Record, State, save_state
+from dot.tools import is_installed
 
 
 def wanted_links(config: Config, catalog: Catalog, paths: Paths) -> list[Link]:
@@ -35,6 +36,10 @@ def wanted_links(config: Config, catalog: Catalog, paths: Paths) -> list[Link]:
 def destinations(config: Config, paths: Paths) -> list[str]:
     """Where a config's links go, as written in dot.toml."""
     return [paths.tilde(d) + ("/*" if spec.each else "") for spec in config.links for d in spec.destinations]
+
+
+def missing_tools(config: Config, catalog: Catalog, paths: Paths) -> list[str]:
+    return [name for name in catalog.needed_tools(config) if not is_installed(catalog.tools[name], paths)]
 
 
 def _is_dots(path: Path, records: list[Record]) -> bool:
