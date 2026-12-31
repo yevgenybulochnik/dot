@@ -122,3 +122,14 @@ def test_a_long_list_is_cut_short(ready, github):
     assert "✓ installed" in table(out)[-1]  # however old it is
     assert "32 versions, checked just now. --all lists the other 11. To install" in out
     assert len(table(ready("versions", "demo", "--all"))) == 32
+
+
+def test_only_releases_named_like_the_latest(dot, github):
+    dot.toml(
+        '[tool.app]\nrepo = "me/app"\nasset = "app-*"\n[tool.lib]\nrepo = "me/app"\nasset = "lib-*"\ntag_prefix = "lib-v"\n'
+    )
+    for tag in ("0.9", "lib-v0.1", "v1.0", "lib-v0.2", "v1.1"):  # it has used v since 1.0
+        github.release("me/app", tag, {})
+    assert [line.split()[0] for line in table(dot("versions", "app"))] == ["1.1", "1.0", "0.9"]
+    github.latest["me/app"] = "lib-v0.2"
+    assert [line.split()[0] for line in table(dot("versions", "lib", "--refresh"))] == ["0.2", "0.1"]
