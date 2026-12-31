@@ -6,6 +6,29 @@
 # with ~/, {config}/ (~/.config) or {data}/ (~/.local/share), and can be a list to link
 # the same file in several places. "folder/*" links each item in the folder on its own,
 # next to whatever else is there.
+#
+# Every tool can have:
+#   description, requires
+#   method           github-release (the default), download, uv-tool, git or system
+#   bin              its commands: paths in the release, or { command = "path" }. Default: its name
+#   version_cmd      how to ask for its version, if not "COMMAND --version"
+#   version_regex    where the version is in the answer, as (...)
+#   pin              stay on this version
+#
+# github-release:    repo = "owner/name", and asset = the file to download, where * matches
+#                    anything and {os} and {arch} come from the os and arch tables
+#                    (default: linux or darwin, x86_64 or arm64)
+#   man, completions what else to link: paths in the release, or for completions
+#                    { cmd = "..." } to make them with the tool itself
+#   tag_prefix       what comes before the version in its tags, if not v
+# download:          source = "go"
+# uv-tool:           package = its name on PyPI, if it's different
+# git:               url to follow its main branch, or repo to stay on its release tags
+#   setup            a bash command to run in the new checkout
+#   elsewhere        folders where a checkout of your own counts as installed
+# system:            apt and brew package names, or macos = another command to run there
+#   lib              a library to look for instead of a command
+#   only             "linux" or "macos", if the other doesn't need it
 
 [config.nvim]
 description = "Neovim settings"
@@ -34,3 +57,35 @@ asset = "ripgrep-*-{arch}-{os}.tar.gz"
 os = { linux = "unknown-linux-musl", macos = "apple-darwin" }
 arch = { arm64 = "aarch64" }
 bin = ["rg"]
+
+[tool.go]
+description = "Go"
+method = "download"
+source = "go"
+bin = ["bin/go", "bin/gofmt"]
+version_cmd = "go version"
+
+[tool.ruff]
+description = "Python linter and formatter"
+method = "uv-tool"
+
+[tool.nvm]
+description = "Node.js versions"
+method = "git"
+repo = "nvm-sh/nvm"
+setup = 'export NVM_DIR="$PWD" && . ./nvm.sh && nvm install --lts --no-progress'
+elsewhere = ["~/.nvm"]
+requires = ["git", "libatomic"]
+
+[tool.git]
+description = "Git"
+method = "system"
+apt = "git"
+brew = "git"
+
+[tool.libatomic]
+description = "library that Node.js needs on Linux"
+method = "system"
+apt = "libatomic1"
+lib = "atomic"
+only = "linux"

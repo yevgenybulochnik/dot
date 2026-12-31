@@ -3,7 +3,7 @@
 Install the tools my dotfiles use and link their configs, per user, with no sudo.
 
 > [!NOTE]
-> dot can link configs and install tools from GitHub releases. Still to come: tools from uv, git, Go and system packages, `upgrade`, `rollback` and `sync`.
+> dot can link configs and install tools. Still to come: `upgrade`, `rollback`, `hold` and `sync`, and a terminal interface.
 
 ## Use
 
@@ -26,9 +26,20 @@ dot uninstall nvim
 
 ### Tools
 
-Each release is kept whole in `~/.local/share/dot/NAME/VERSION`, with links to its commands in `~/.local/bin`, plus its man pages and shell completions. The version before the current one stays on disk.
+A tool's `method` in `dot.toml` says where it comes from:
+
+| `method` | What dot does |
+| --- | --- |
+| `github-release` (the default) | Downloads a GitHub release |
+| `download` | The same, from the project's own site. Go is the only one so far: `source = "go"` |
+| `uv-tool` | Runs `uv tool install`. A tool uv already has isn't installed again |
+| `git` | Clones a repository and runs its `setup`. A checkout in one of its `elsewhere` folders is left alone |
+| `system` | Shows the `apt` or `brew` command to run, since that needs sudo |
+
+Releases are kept whole in `~/.local/share/dot/NAME/VERSION`, with links to their commands in `~/.local/bin`, plus their man pages and shell completions. The version before the current one stays on disk. Git checkouts are in `~/.local/share/dot/NAME`.
 
 - **Checksums:** a download that doesn't match the checksum GitHub publishes isn't installed. dot warns when there isn't one.
+- **Uninstalling a git tool** deletes its checkout and everything in it. For nvm, that includes the Node.js versions it installed.
 - **`pin`** in `dot.toml` keeps a tool on one version. After changing it, run `dot install` again to switch.
 - **Requests:** GitHub allows 60 an hour without a login. dot uses the token from `GITHUB_TOKEN` or `gh auth login` if there is one.
 - **zsh completions** need `fpath=(~/.local/share/zsh/site-functions $fpath)` in `.zshrc`, before `compinit`.
