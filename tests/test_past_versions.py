@@ -110,3 +110,15 @@ def test_tools_without_versions(dot, repo):
     assert "dot: plug follows https://example.com/plug.git, which has no versions to choose from" in out
     assert "dot: zsh comes from your package manager, so dot can't choose its version" in dot("versions", "zsh", code=1)
     assert "dot: me/empty has no releases on GitHub" in dot("versions", "empty", code=1)
+
+
+def test_a_long_list_is_cut_short(ready, github):
+    for minor in range(2, 31):
+        github.release("me/demo", f"v1.{minor}", {})
+    github.release("me/demo", "v1.31", demo("1.31"))
+    ready("install", "demo@1.0", "--yes")
+    out = ready("versions", "demo")
+    assert [line.split()[0] for line in table(out)] == [f"1.{minor}" for minor in range(31, 11, -1)] + ["1.0"]
+    assert "✓ installed" in table(out)[-1]  # however old it is
+    assert "32 versions, checked just now. --all lists the other 11. To install" in out
+    assert len(table(ready("versions", "demo", "--all"))) == 32
