@@ -820,6 +820,10 @@ class DotApp(App[None]):
         else:
             self.action_show_help_panel()
 
+    def notify(self, message: str, **options) -> None:
+        """Show a message as it's written. Textual would take a section's name, like [config.git], for a style."""
+        super().notify(message, **options | {"markup": False})
+
     async def action_quit(self) -> None:
         if self.is_working:
             self.notify("Still working. q stops after this one, and then you can quit.", severity="warning")
