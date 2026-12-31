@@ -484,3 +484,21 @@ def test_system_packages_that_are_still_missing(apt, tui, home, terminal, monkey
         assert "installing demo 1.1" in await s.go()
 
     tui(steps)
+
+
+def test_the_list_is_up_to_date_after_a_failure(apt, tui, home, terminal, monkeypatch):
+    def halfway(command: list[str]) -> None:
+        (home / "fake/extra").symlink_to("/bin/true")
+        raise DotError("it failed halfway")
+
+    monkeypatch.setattr("dot.tui.install_packages", halfway)
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+
+    async def steps(s: Screen) -> None:
+        await s.press("space")
+        await s.review("i")
+        assert "it failed halfway" in await s.review_again("S")
+        await s.back()
+        assert "system" in s.rows()["extra"] and "●" in s.rows()["demo"]
+
+    tui(steps)
