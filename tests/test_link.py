@@ -186,3 +186,17 @@ def test_failure_puts_the_file_back_and_remembers_the_rest(dot, home, monkeypatc
     assert (home / "b").read_text() == "my b\n"
     dot("unlink", "zsh", "--yes")
     assert (home / ".zshrc").read_text() == "mine\n"
+
+
+def test_needs_lists_missing_tools(dot, home, monkeypatch):
+    monkeypatch.setenv("PATH", str(home / "bin"))
+    dot.toml(
+        '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["here", "gone", "plug"]\n'
+        '[tool.here]\n[tool.gone]\n[tool.plug]\nmethod = "git"\nurl = "x"\nelsewhere = ["~/.plug"]\n'
+    )
+    (home / "bin").mkdir()
+    (home / "bin/here").write_text("")
+    (home / "bin/here").chmod(0o755)
+    (home / ".plug").mkdir()
+    assert "needs gone\n" in dot("status")
+    assert "zsh needs tools that aren't installed: gone\n" in dot("link", "zsh")

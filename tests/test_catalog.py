@@ -28,6 +28,13 @@ def test_link_forms(load, home):
     assert links[1].destinations == (home / ".config/s", home / ".local/share/s")
 
 
+def test_needed_tools_come_after_what_they_require(load):
+    catalog = load(
+        '[config.a]\nlinks = { x = "~/x" }\nrequires = ["c"]\n[tool.c]\nrequires = ["b"]\n[tool.b]\nrequires = ["a"]\n[tool.a]\n'
+    )
+    assert catalog.needed_tools(catalog.configs["a"]) == ["a", "b", "c"]
+
+
 @pytest.mark.parametrize(
     ("text", "message"),
     [
