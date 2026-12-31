@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from dot.catalog import Catalog, Config
-from dot.links import Link, apply_links, points_to
+from dot.links import Link, apply_links, points_to, remove_link
 from dot.paths import Paths
 from dot.state import State, save_state
 
@@ -35,4 +35,10 @@ def short_destinations(config: Config, paths: Paths) -> str:
 
 def link_config(config: Config, catalog: Catalog, state: State, paths: Paths) -> None:
     apply_links(wanted_links(config, catalog), state.configs.setdefault(config.name, []), paths)
+    save_state(state, paths)
+
+
+def unlink_config(name: str, state: State, paths: Paths) -> None:
+    for record in state.configs.pop(name):
+        remove_link(record)
     save_state(state, paths)

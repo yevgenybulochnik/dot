@@ -10,6 +10,7 @@ from dot.configs import (
     config_status,
     link_config,
     short_destinations,
+    unlink_config,
 )
 from dot.errors import DotError
 from dot.output import BOLD, DIM, paint, plural, print_table, say, warn
@@ -24,6 +25,17 @@ def open_catalog(paths: Paths) -> Catalog:
     if saved := load_profile(paths).dotfiles:
         return load_catalog(paths.expand(saved), paths)
     raise DotError("which folder has your dotfiles? Tell dot once, for example: dot init ~/dotfiles")
+
+
+def confirm(question: str, yes: bool) -> bool:
+    if yes:
+        return True
+    if not sys.stdin.isatty():
+        raise DotError("no terminal to ask on: pass --yes to go ahead")
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
 
 
 def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
@@ -84,6 +96,25 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
     return 0
 
 
+def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
+    state, profile = load_state(paths), load_profile(paths)
+    names = list(dict.fromkeys(args.names))
+    say(paint("Unlink", BOLD))
+    for name in names:
+        say(f"  {name}")
+        for record in state.configs[name]:
+            say(paint(f"    removes {paths.tilde(record.path)}", DIM))
+    if not confirm("Go ahead?", args.yes):
+        say("Nothing changed.")
+        return 0
+    for name in names:
+        unlink_config(name, state, paths)
+        profile.configs = [c for c in profile.configs if c != name]
+        say(f"unlinked {name}")
+    save_profile(profile, paths)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dot", description="Link the configs in your dotfiles into place.")
     commands = parser.add_subparsers(metavar="COMMAND")
@@ -100,6 +131,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("link", cmd_link, "link configs into place")
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")
+    p = add("unlink", cmd_unlink, "remove configs' links")
+    p.add_argument("names", nargs="+", metavar="CONFIG")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing links")
     return parser
 
 

@@ -1,4 +1,4 @@
-"""Making symlinks."""
+"""Making and removing symlinks."""
 
 import os
 from dataclasses import dataclass
@@ -29,6 +29,11 @@ def make_symlink(link: Link) -> None:
     tmp.unlink(missing_ok=True)
     os.symlink(link.target, tmp)
     os.replace(tmp, link.path)  # atomic: the link is never missing
+
+
+def remove_link(record: Record) -> None:
+    if occupied(record.path):
+        record.path.unlink()
 
 
 def apply_links(wanted: list[Link], records: list[Record], paths: Paths) -> None:
