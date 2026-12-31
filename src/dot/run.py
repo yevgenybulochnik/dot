@@ -164,8 +164,11 @@ def show_plans(plans: Plans, paths: Paths, command: list[str] | None = None) -> 
 
 
 def install_packages(command: list[str]) -> None:
-    say(paint(f"$ {shlex.join(command)}", BOLD))
-    system.run_here(command)
+    text = shlex.join(command)
+    say(paint(f"$ {text}", BOLD))
+    if not system.run_here(command):
+        hint = " If apt couldn't find a package, run sudo apt update and try again." if "apt" in command else ""
+        raise DotError(f"{text} failed, so dot hasn't changed anything.{hint}")
     say()
 
 

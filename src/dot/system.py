@@ -40,9 +40,12 @@ def run(command: list[str | Path], timeout: int, env: dict[str, str] | None = No
     return out
 
 
-def run_here(command: list[str]) -> None:
-    """Run a program in dot's own terminal, so it can ask for things and show its output."""
-    subprocess.run(command, check=False)
+def run_here(command: list[str]) -> bool:
+    """Run a program in dot's own terminal, so it can ask for things and show its output. Returns whether it worked."""
+    try:
+        return subprocess.run(command, check=False).returncode == 0
+    except OSError as e:
+        raise DotError(f"can't run {command[0]}: {e}") from None
 
 
 def last_lines(text: str, most: int = 8) -> str:
