@@ -1,13 +1,44 @@
 """The catalog: dot.toml, in the dotfiles folder, lists the tools and the configs."""
 
+import difflib
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from dot.errors import DotError
 from dot.paths import Paths
 
 FILE_NAME = "dot.toml"
+METHODS = ("github-release", "download", "uv-tool", "git", "system")
+
+CONFIG_FIELDS = {"description": str, "links": dict, "requires": list}
+TOOL_FIELDS = {
+    "description": str,
+    "method": str,
+    "requires": list,
+    "bin": (list, dict),
+    "man": list,
+    "completions": dict,
+    "version_cmd": str,
+    "version_regex": str,
+    "pin": str,
+    "repo": str,
+    "asset": str,
+    "os": dict,
+    "arch": dict,
+    "tag_prefix": str,
+    "source": str,
+    "package": str,
+    "url": str,
+    "setup": str,
+    "elsewhere": list,
+    "apt": str,
+    "brew": str,
+    "macos": str,
+    "lib": str,
+    "only": str,
+}
+TYPE_NAMES = {str: "text in quotes", list: "a list", dict: "a table", (list, dict): "a list or a table"}
 
 
 @dataclass(frozen=True)
@@ -15,6 +46,7 @@ class Tool:
     name: str
     method: str
     description: str
+    requires: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -30,6 +62,7 @@ class Config:
     name: str
     description: str
     links: tuple[LinkSpec, ...]
+    requires: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -45,15 +78,98 @@ def load_catalog(folder: Path, paths: Paths) -> Catalog:
         data = tomllib.loads(file.read_text())
     except FileNotFoundError:
         raise DotError(f"{paths.tilde(folder)} has no {FILE_NAME}") from None
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
+        raise DotError(f"can't read {paths.tilde(file)}: {e}") from None
+    try:
+        return _parse(data, folder, paths)
+    except DotError as e:
+        raise DotError(f"{paths.tilde(file)}: {e}") from None
+
+
+def _parse(data: dict, folder: Path, paths: Paths) -> Catalog:
+    for section, entries in data.items():
+        if section not in ("tool", "config"):
+            raise DotError(f"use [tool.NAME] or [config.NAME], not [{section}]")
+        if not isinstance(entries, dict) or not all(isinstance(e, dict) for e in entries.values()):
+            raise DotError(f"[{section}] needs a name: [{section}.NAME]")
     tools = {name: _tool(name, entry) for name, entry in data.get("tool", {}).items()}
     configs = {name: _config(name, entry, paths) for name, entry in data.get("config", {}).items()}
+    for kind, entries in (("tool", tools), ("config", configs)):
+        for entry in entries.values():
+            for dep in entry.requires:
+                if dep not in tools:
+                    raise DotError(f"{kind} {entry.name} requires {dep}, which isn't a tool here")
+    _check_loops(tools)
     return Catalog(folder, tools, configs)
 
 
+def _check_fields(where: str, entry: dict, fields: dict) -> None:
+    for key, value in entry.items():
+        if key not in fields:
+            close = difflib.get_close_matches(key, fields, 1)
+            raise DotError(f"{where} has an unknown field, {key}" + (f" (did you mean {close[0]}?)" if close else ""))
+        if not isinstance(value, fields[key]):
+            raise DotError(f"{where}: {key} must be {TYPE_NAMES[fields[key]]}")
+        if isinstance(value, list) and not all(isinstance(item, str) for item in value):
+            raise DotError(f"{where}: {key} must be a list of text in quotes")
+
+
 def _tool(name: str, entry: dict) -> Tool:
-    return Tool(name, entry.get("method", "github-release"), entry.get("description", ""))
+    where = f"tool {name}"
+    _check_fields(where, entry, TOOL_FIELDS)
+    method = entry.get("method", "github-release")
+    if method not in METHODS:
+        raise DotError(f"{where} has an unknown method, {method} (use one of {', '.join(METHODS)})")
+    if method == "git" and ("url" in entry) == ("repo" in entry):
+        raise DotError(f"{where} needs a url or a repo (one of them)")
+    return Tool(
+        name=name,
+        method=method,
+        description=entry.get("description", ""),
+        requires=tuple(entry.get("requires", [])),
+    )
 
 
 def _config(name: str, entry: dict, paths: Paths) -> Config:
-    links = tuple(LinkSpec(source, paths.expand(to)) for source, to in entry["links"].items())
-    return Config(name, entry.get("description", ""), links)
+    where = f"config {name}"
+    _check_fields(where, entry, CONFIG_FIELDS)
+    if not entry.get("links"):
+        raise DotError(f"{where} links nothing")
+    return Config(
+        name=name,
+        description=entry.get("description", ""),
+        links=tuple(_link(where, source, to, paths) for source, to in entry["links"].items()),
+        requires=tuple(entry.get("requires", [])),
+    )
+
+
+def _link(where: str, source: str, to: object, paths: Paths) -> LinkSpec:
+    if not isinstance(to, str):
+        hint = f' (put "{source}..." in quotes if its name has a dot)' if isinstance(to, dict) else ""
+        raise DotError(f'{where}: "{source}" must link to a path{hint}')
+    path = PurePosixPath(source)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise DotError(f'{where}: "{source}" must be a path inside the dotfiles folder')
+    return LinkSpec(source, _expand(where, to, paths))
+
+
+def _expand(where: str, text: str, paths: Paths) -> Path:
+    try:
+        return paths.expand(text)
+    except DotError as e:
+        raise DotError(f"{where}: {e}") from None
+
+
+def _check_loops(tools: dict[str, Tool]) -> None:
+    done: set[str] = set()
+
+    def visit(name: str, trail: tuple[str, ...]) -> None:
+        if name in trail:
+            raise DotError("tools require each other in a loop: " + " -> ".join([*trail[trail.index(name) :], name]))
+        if name not in done:
+            for dep in tools[name].requires:
+                visit(dep, (*trail, name))
+            done.add(name)
+
+    for name in tools:
+        visit(name, ())

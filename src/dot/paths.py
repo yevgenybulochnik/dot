@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from dot.errors import DotError
+
 
 @dataclass(frozen=True)
 class Paths:
@@ -34,7 +36,9 @@ class Paths:
         for start, folder in (("~", self.home), ("{config}", self.config), ("{data}", self.data)):
             if text == start or text.startswith(start + "/"):
                 return Path(os.path.normpath(folder / text[len(start) :].lstrip("/")))
-        return Path(os.path.normpath(text))
+        if os.path.isabs(text):
+            return Path(os.path.normpath(text))
+        raise DotError(f'"{text}" must start with ~/, {{config}}/, {{data}}/ or /')
 
     def tilde(self, path: Path | str) -> str:
         """The path as people write it, with ~ for the home folder."""
