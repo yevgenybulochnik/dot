@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import tarfile
 import threading
 import zipfile
@@ -147,3 +148,29 @@ def run(home, command: str = "demo") -> str:
 
 def row(dot, name: str, *args: str) -> str:
     return next(line for line in dot("status", name, *args).splitlines() if line.startswith(name))
+
+
+class Repo:
+    """A repository on disk that stands in for one on GitHub."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        folder.mkdir(parents=True)
+        self.git("init", "--quiet", "-b", "main")
+
+    def git(self, *args: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.run(
+            ["git", "-C", self.folder, *who, *args], check=True, capture_output=True, text=True
+        ).stdout
+
+    def commit(self, text: str, tag: str | None = None) -> str:
+        (self.folder / "file").write_text(text)
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", text)
+        if tag:
+            self.git("tag", tag)
+        return self.git("rev-parse", "HEAD")[:7]
+
+
+NVM = '[tool.nvm]\nmethod = "git"\nrepo = "me/nvm"\nsetup = \'echo "$PWD" > set-up\'\nelsewhere = ["~/.nvm"]\n'

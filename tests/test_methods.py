@@ -4,7 +4,7 @@ import os
 import subprocess
 
 import pytest
-from fake_github import program, row, tar
+from fake_github import NVM, program, row, tar
 
 from dot import system
 from dot.methods import packages
@@ -92,44 +92,6 @@ def test_uv_tool_removed_or_changed_behind_dots_back(uv, home):
 
 
 # --- git --------------------------------------------------------------------------
-
-
-class Repo:
-    """A repository on disk that stands in for one on GitHub."""
-
-    def __init__(self, folder):
-        self.folder = folder
-        folder.mkdir(parents=True)
-        self.git("init", "--quiet", "-b", "main")
-
-    def git(self, *args: str) -> str:
-        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-        return subprocess.run(
-            ["git", "-C", self.folder, *who, *args], check=True, capture_output=True, text=True
-        ).stdout
-
-    def commit(self, text: str, tag: str | None = None) -> str:
-        (self.folder / "file").write_text(text)
-        self.git("add", ".")
-        self.git("commit", "--quiet", "-m", text)
-        if tag:
-            self.git("tag", tag)
-        return self.git("rev-parse", "HEAD")[:7]
-
-
-@pytest.fixture
-def repo(dot, home, tmp_path, github) -> Repo:
-    """https://github.com/me/nvm, with releases v1.0 and v1.1 and a newer commit."""
-    repo = Repo(tmp_path / "repos/me/nvm.git")
-    (home / ".gitconfig").write_text(f'[url "file://{tmp_path}/repos/"]\n\tinsteadOf = {github.url}/\n')
-    repo.commit("one", "v1.0")
-    repo.commit("two", "v1.1")
-    repo.commit("not released")
-    github.release("me/nvm", "v1.1", {})
-    return repo
-
-
-NVM = '[tool.nvm]\nmethod = "git"\nrepo = "me/nvm"\nsetup = \'echo "$PWD" > set-up\'\nelsewhere = ["~/.nvm"]\n'
 
 
 def test_git_release_tags(dot, home, repo):

@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from fake_github import DEMO, FakeGitHub, demo
+from fake_github import DEMO, FakeGitHub, Repo, demo
 
 from dot import net, system
 from dot.cli import main
@@ -112,3 +112,15 @@ def ready(dot, github):
     for version in ("1.0", "1.1"):
         github.release("me/demo", f"v{version}", demo(version))
     return dot
+
+
+@pytest.fixture
+def repo(dot, home, tmp_path, github) -> Repo:
+    """https://github.com/me/nvm, with releases v1.0 and v1.1 and a newer commit."""
+    repo = Repo(tmp_path / "repos/me/nvm.git")
+    (home / ".gitconfig").write_text(f'[url "file://{tmp_path}/repos/"]\n\tinsteadOf = {github.url}/\n')
+    repo.commit("one", "v1.0")
+    repo.commit("two", "v1.1")
+    repo.commit("not released")
+    github.release("me/nvm", "v1.1", {})
+    return repo
