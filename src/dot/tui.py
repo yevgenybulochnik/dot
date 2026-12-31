@@ -22,8 +22,10 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
 
 from dot import planning
+from dot.catalog import Tool
 from dot.configs import ConfigStatus, config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
+from dot.history import history
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
 from dot.methods.base import Installed
@@ -324,6 +326,49 @@ class RunScreen(Screen[None]):
         self.sub_title = f"{self.change.title}: stopping after this one…"
 
 
+# --- choosing a version -----------------------------------------------------------
+
+
+class VersionsScreen(Screen[str]):
+    """Every version of a tool. The answer is the one to install, or nothing."""
+
+    BINDINGS = [
+        Binding("enter", "choose", "Install", priority=True),
+        Binding("escape", "dismiss('')", "Back", priority=True),
+    ]
+
+    def __init__(self, tool: Tool, session: Session):
+        super().__init__()
+        self.tool, self.session = tool, session
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield VimTable(id="versions", cursor_type="row")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one(DataTable).add_columns("Version", "Released", "Status")
+        self.sub_title = f"{self.tool.name}: looking up its versions…"
+        self.load()
+
+    @work(exclusive=True)
+    async def load(self) -> None:
+        found = await in_thread(lambda: history(self.tool, self.session))
+        table = self.query_one(DataTable)
+        for release in found.releases:
+            style = "green" if release.status.startswith("✓") else "cyan" if release.status == "latest" else "dim"
+            table.add_row(release.version, release.date or "-", Text(release.status, style=style), key=release.version)
+        installed = [i for i, release in enumerate(found.releases) if release.status.startswith("✓")]
+        table.move_cursor(row=installed[0] if installed else 0)
+        count, checked = plural(len(found.releases), "version"), since(time.time() - found.checked)
+        self.sub_title = f"{self.tool.name}: {count} · checked {checked}"
+
+    def action_choose(self) -> None:
+        table = self.query_one(DataTable)
+        if table.row_count:
+            self.dismiss(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+
+
 # --- the two tabs -----------------------------------------------------------------
 
 
@@ -341,6 +386,7 @@ class MainScreen(Screen[None]):
         Binding("x", "remove('config')", "Unlink"),
         Binding("n", "install_needs", "Install what it needs"),
         Binding("b", "rollback", "Roll back"),
+        Binding("v", "versions", "Versions"),
         Binding("H,shift+h", "hold", "Hold"),
         Binding("U,shift+u", "select_upgrades", "Select upgrades"),
         Binding("u", "show_only('upgrades')", "Upgrades"),
@@ -351,6 +397,7 @@ class MainScreen(Screen[None]):
     ON_ONE_TAB = {
         "install": "tools",
         "rollback": "tools",
+        "versions": "tools",
         "hold": "tools",
         "select_upgrades": "tools",
         "show_only": "tools",
@@ -628,6 +675,17 @@ class MainScreen(Screen[None]):
         if names := self.chosen():
             self.change(lambda s: as_change("Roll back", planning.rollback(names, s), s, "Not rolled back"))
 
+    def action_versions(self) -> None:
+        """For the row the cursor is on, whatever is selected."""
+
+        def install(version: str) -> None:
+            if version:
+                self.change(lambda s: as_change("Install", planning.install({name: version}, s), s))
+
+        if self.overview and (name := self.current()):
+            session = self.overview.session
+            self.app.push_screen(VersionsScreen(session.catalog.tools[name], session), install)
+
     def action_link(self) -> None:
         if names := self.chosen():
             self.change(lambda s: as_change("Link", planning.link(names, s), s))
@@ -713,6 +771,7 @@ class DotApp(App[None]):
     #detail { height: 9; padding: 0 1; border-top: solid $primary 40%; }
     .-short #detail { height: 5; }
     #review { padding: 1 2; }
+    #versions { height: 1fr; }
     #progress { height: auto; max-height: 50%; }
     #log { height: 1fr; padding: 0 1; border-top: solid $primary 40%; }
     DataTable, DataTable:focus, #log, #log:focus { background: $background; background-tint: transparent; }

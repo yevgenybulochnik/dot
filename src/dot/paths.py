@@ -1,6 +1,7 @@
 """Where dot reads and writes: all under the home folder, and the XDG_* variables are honoured."""
 
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,6 +84,6 @@ class Paths:
 def replace_file(path: Path, text: str) -> None:
     """Write a whole file in one step, so it's never half written."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
     tmp.write_text(text)
     os.replace(tmp, path)
