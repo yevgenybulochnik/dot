@@ -122,3 +122,40 @@ def test_a_program_that_prints_no_skill(ready, home):
     assert "warning: demo has no skill demo: demo --skill didn't print one" in out and skills(home) == []
     ready.toml(PRINTS.replace("demo --skill", "nope"))
     assert "warning: demo has no skill demo: " in ready("install", "demo@1.0", "--yes") and skills(home) == []
+
+
+# --- when dot.toml changes --------------------------------------------------------
+
+
+def test_changing_the_skills_of_an_installed_tool(ready, home, github):
+    github.release("me/demo", "v2.0", with_skill("2.0"))
+    ready("install", "demo", "--yes")
+    ready.toml(PRINTS)
+    note = "its skills aren't linked as in dot.toml: dot install demo changes that"
+    assert "✓ latest" in row(ready, "demo") and note in row(ready, "demo")
+    assert "relink   demo  links its skills as in dot.toml" in ready("sync", "--yes")
+    assert skill(home, "demo") == f"{SKILL}2.0\n" and note not in row(ready, "demo")
+    assert "Everything is in place" in ready("sync")
+
+    (home / ".agents/skills/demo").unlink()
+    assert note in row(ready, "demo")
+    ready("install", "demo", "--yes")
+    assert skill(home, "demo") == f"{SKILL}2.0\n"
+
+    ready.toml(PRINTS.replace("demo = {", "renamed = {"))
+    ready("install", "demo", "--yes")
+    assert skills(home) == [".agents/skills/renamed", ".claude/skills/renamed"]
+    ready.toml(DEMO)
+    assert note in row(ready, "demo")
+    ready("install", "demo", "--yes")
+    assert skills(home) == [] and note not in row(ready, "demo")
+
+
+def test_a_command_that_prints_no_skill_is_only_tried_again_once_it_changes(ready, home, github):
+    github.release("me/demo", "v2.0", with_skill("2.0"))
+    ready.toml(PRINTS.replace("--skill", "--skil"))
+    assert "didn't print one" in ready("install", "demo", "--yes")
+    assert "aren't linked" not in row(ready, "demo") and "Everything is in place" in ready("sync")
+    ready.toml(PRINTS)
+    ready("install", "demo", "--yes")
+    assert skill(home, "demo") == f"{SKILL}2.0\n"

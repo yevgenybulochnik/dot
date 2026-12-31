@@ -9,6 +9,7 @@ from contextlib import contextmanager, redirect_stdout
 import pytest
 from fake_github import DEMO, demo, run
 from rich.color import ColorSystem
+from test_skills import PRINTS, SKILL, skill, with_skill
 from textual.widgets import DataTable, RichLog, Static
 
 from dot import cli, net
@@ -599,3 +600,22 @@ def test_versions_that_cannot_be_listed(ready, tui, github):
         assert s.app.screen is s.main
 
     tui(steps)
+
+
+# --- skills -----------------------------------------------------------------------
+
+
+def test_changed_skills_in_the_interface(ready, tui, home, github):
+    github.release("me/demo", "v2.0", with_skill("2.0"))
+    ready("install", "demo", "--yes")
+    ready.toml(PRINTS)
+
+    async def steps(s: Screen) -> None:
+        assert "its skills aren't linked" in s.detail
+        assert "relink   demo" in await s.review("i")
+        await s.go()
+        await s.back()
+        assert "its skills aren't linked" not in s.detail
+
+    tui(steps)
+    assert skill(home, "demo") == f"{SKILL}2.0\n"
