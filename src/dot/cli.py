@@ -8,12 +8,13 @@ from pathlib import Path
 from dot.catalog import FILE_NAME, Catalog, load_catalog
 from dot.configs import (
     config_status,
+    link_config,
     short_destinations,
 )
 from dot.errors import DotError
 from dot.output import BOLD, DIM, paint, plural, print_table, say, warn
 from dot.paths import Paths
-from dot.state import load_profile, save_profile
+from dot.state import load_profile, load_state, save_profile
 
 
 def open_catalog(paths: Paths) -> Catalog:
@@ -72,6 +73,17 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     return 0
 
 
+def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
+    catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
+    names = list(catalog.configs) if args.all else list(dict.fromkeys(args.names))
+    for name in names:
+        link_config(catalog.configs[name], catalog, state, paths)
+        say(f"linked {name}")
+    profile.configs += names
+    save_profile(profile, paths)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dot", description="Link the configs in your dotfiles into place.")
     commands = parser.add_subparsers(metavar="COMMAND")
@@ -85,6 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("folder", metavar="FOLDER")
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
     add("status", cmd_status, "show which configs are linked")
+    p = add("link", cmd_link, "link configs into place")
+    p.add_argument("names", nargs="*", metavar="CONFIG")
+    p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")
     return parser
 
 

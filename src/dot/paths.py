@@ -12,6 +12,7 @@ class Paths:
     home: Path
     config: Path  # ~/.config, for every program
     data: Path  # ~/.local/share, for every program
+    state: Path  # dot's own folder: state.json
 
     @classmethod
     def from_env(cls) -> Paths:
@@ -25,11 +26,16 @@ class Paths:
             home=home,
             config=xdg("XDG_CONFIG_HOME", ".config"),
             data=xdg("XDG_DATA_HOME", ".local/share"),
+            state=xdg("XDG_STATE_HOME", ".local/state") / "dot",
         )
 
     @property
     def profile(self) -> Path:
         return self.config / "dot" / "profile.toml"
+
+    @property
+    def state_file(self) -> Path:
+        return self.state / "state.json"
 
     def expand(self, text: str) -> Path:
         """An absolute path from one written with ~, {config} or {data}."""

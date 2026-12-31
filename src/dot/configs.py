@@ -1,10 +1,11 @@
-"""Linking configs: working out what a config wants, and what's there now."""
+"""Linking configs: working out what a config wants, what's there now, and making the change."""
 
 from dataclasses import dataclass
 
 from dot.catalog import Catalog, Config
-from dot.links import Link, points_to
+from dot.links import Link, apply_links, points_to
 from dot.paths import Paths
+from dot.state import State, save_state
 
 
 def wanted_links(config: Config, catalog: Catalog) -> list[Link]:
@@ -27,3 +28,11 @@ def config_status(config: Config, catalog: Catalog, paths: Paths) -> ConfigStatu
 
 def short_destinations(config: Config, paths: Paths) -> str:
     return ", ".join(paths.tilde(link.destination) for link in config.links)
+
+
+# --- linking ----------------------------------------------------------------------
+
+
+def link_config(config: Config, catalog: Catalog, state: State, paths: Paths) -> None:
+    apply_links(wanted_links(config, catalog), state.configs.setdefault(config.name, []), paths)
+    save_state(state, paths)
