@@ -13,6 +13,7 @@ dot link nvim agents   # or --all
 dot install nvim fzf   # or --all, or fzf@0.60.0 for a given version
 dot outdated           # installed tools with a newer version
 dot upgrade --all      # or the tools you name
+dot versions nvim      # every version there is to choose from
 dot rollback nvim      # back to the version before, held there until dot unhold nvim
 dot sync               # install and link what this machine uses, and repair it
 dot sync --system      # the same, plus the system packages it needs, with sudo
@@ -39,6 +40,7 @@ dot uninstall nvim
 | `x` | Uninstall a tool, or unlink a config |
 | `n` | Install the tools a config needs |
 | `b` / `H` | Roll back / hold, or let go of a hold |
+| `v` | List a tool's versions, and install the one you choose |
 | `U` | Select everything with an upgrade |
 | `u` / `m` | Show only upgrades / only what's missing |
 | `s` / `r` | Sync / check for new versions now |
@@ -81,6 +83,8 @@ Some tools need a package from the system, like the `libatomic1` that Node.js ne
 
 - **`dot upgrade`** always checks for new versions first. It leaves held and pinned tools alone.
 - **`dot rollback`** goes back to the version a tool had before, without a download if it's still on disk. Run it again to go forward.
+- **`dot versions`** lists what you can install with `dot install TOOL@VERSION`, except pre-releases. It marks the version you have and any still on disk. GitHub gives the last 100, and older ones can be installed too.
+- **The lists are saved** in `~/.cache/dot`, until there's a newer version or a week has passed. `--refresh` gets one again now.
 - **Holds:** rolling back or installing an older version holds the tool there. `dot hold` does it by hand, and `dot unhold` lets it upgrade again.
 - **Pin or hold?** A `pin` is in `dot.toml`, so it applies on every machine. A hold is only for this one.
 - **`dot sync`** works from `~/.config/dot/profile.toml`, where dot keeps what you installed, linked and held on this machine. Copy that file to set up another one the same way: held tools get the version they're held at, and the rest get the latest. It never upgrades what's already there. Add `--system` for the system packages those tools and configs need; one that nothing in the profile needs isn't included.
