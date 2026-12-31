@@ -113,6 +113,8 @@ class ToolPlan:
     step: Step | None = None
     note: str = ""
     moves: list[Path] = field(default_factory=list)
+    chosen: bool = False  # this version was asked for by name
+    latest: str | None = None  # the latest version, if dot knows it
 
     @property
     def installs(self) -> bool:
@@ -227,7 +229,7 @@ def _plan_install(
         else:
             plan.note = f"{now} is already installed"
         return
-    tag = None
+    tag, plan.chosen, plan.latest = None, bool(version), latest.version
     if not target:
         if not latest.version:
             raise DotError(f"can't find the latest version: {latest.error or 'it has not been checked'}")

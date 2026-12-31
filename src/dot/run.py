@@ -16,6 +16,7 @@ from dot.paths import Paths
 from dot.session import Session
 from dot.state import save_profile
 from dot.tools import ToolPlan, carry_out
+from dot.versions import compare
 
 
 @dataclass
@@ -131,6 +132,7 @@ def carry_out_plans(plans: Plans, session: Session) -> Result:
             say(f"  {paint('failed', RED)}: {e}")
             continue
         result.tools.append(plan)
+        _update_hold(plan, session)
         say(f"  {paint('done', GREEN)}")
     for plan in plans.configs:
         if plan.error:
@@ -150,6 +152,23 @@ def carry_out_plans(plans: Plans, session: Session) -> Result:
         profile.configs += [plan.config.name for plan in result.configs]
     save_profile(profile, paths)
     return result
+
+
+def _update_hold(plan: ToolPlan, session: Session) -> None:
+    """Choosing an older version holds the tool there. Choosing the newest one, or rolling forward, lets it go."""
+    tool, hold = plan.tool, session.profile.hold
+    if plan.action == "rollback":
+        older = compare(tool, plan.version, plan.old_version) != "same"
+    elif plan.chosen:
+        older = not plan.latest or compare(tool, plan.version, plan.latest) == "upgrade"
+    else:
+        return
+    if older and hold.get(tool.name) != plan.version:
+        hold[tool.name] = plan.version
+        say(f"  held at {plan.version}, so upgrades leave it alone until dot unhold {tool.name}")
+    elif not older and tool.name in hold:
+        del hold[tool.name]
+        say("  no longer held, so it can upgrade again")
 
 
 # --- what's next ------------------------------------------------------------------

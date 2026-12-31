@@ -154,8 +154,14 @@ def cmd_outdated(args: argparse.Namespace, paths: Paths) -> int:
     unchecked = [row[0] for row in rows if "check failed" in row[4]]
     if unchecked:
         warn(f"couldn't check {', '.join(unchecked)} (dot status says why)")
+    elif not tools:
+        say("dot hasn't installed any tools yet.")
     elif not outdated:
-        say(f"Everything is up to date ({summary})." if tools else "dot hasn't installed any tools yet.")
+        say(f"Nothing to upgrade ({summary}).")
+    if held := [f"{row[0]} {row[1]}" for row in rows if row[3] == "held" and row[1] != row[2]]:
+        say(
+            f"Held, though {'there are newer versions' if len(held) > 1 else 'there is a newer version'}: {', '.join(held)}"
+        )
     return 0
 
 
@@ -199,7 +205,7 @@ def install_plans(requested: dict[str, str | None], session: Session, deps: bool
     tools = [catalog.tools[name] for name in names]
     installed = detect_all(tools, state, paths)
     here = ("dot", "uv", "system")
-    unknown = [t for t in tools if installed[t.name].source not in here and not requested.get(t.name) and not t.pin]
+    unknown = [t for t in tools if requested.get(t.name) or (installed[t.name].source not in here and not t.pin)]
     return plan_installs(requested, names, catalog, installed, latest_versions(unknown, paths), state, paths)
 
 
@@ -376,7 +382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="*", metavar="TOOL")
     p.add_argument("--all", action="store_true", help="every tool with a newer version")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before upgrading")
-    p = add("rollback", cmd_rollback, "go back to the version a tool had before")
+    p = add("rollback", cmd_rollback, "go back to the version a tool had before, and hold it there")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("hold", cmd_hold, "keep tools at the version they have")
