@@ -5,9 +5,9 @@ from pathlib import Path
 
 from dot.catalog import Catalog, Config
 from dot.errors import DotError
-from dot.links import Link, apply_links, is_inside, occupied, points_to, remove_link
+from dot.links import Link, apply_links, is_dots, is_inside, occupied, points_to, remove_link
 from dot.paths import Paths
-from dot.state import Record, State, save_state
+from dot.state import State, save_state
 from dot.tools import is_installed
 
 
@@ -42,11 +42,6 @@ def missing_tools(config: Config, catalog: Catalog, paths: Paths) -> list[str]:
     return [name for name in catalog.needed_tools(config) if not is_installed(catalog.tools[name], paths)]
 
 
-def _is_dots(path: Path, records: list[Record]) -> bool:
-    """Whether what's at path is still a link dot made."""
-    return any(r.path == path and points_to(path, r.target) for r in records)
-
-
 # --- status -----------------------------------------------------------------------
 
 
@@ -67,7 +62,7 @@ def config_status(config: Config, catalog: Catalog, state: State, paths: Paths) 
     def now(link: Link) -> str:
         if points_to(link.path, link.target):
             return "linked"
-        if occupied(link.path) and not _is_dots(link.path, records or []):
+        if occupied(link.path) and not is_dots(link.path, records or []):
             return f"{describe(link.path, paths)} is there"
         return "not linked"
 
@@ -130,7 +125,7 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
             plan.links = wanted_links(config, catalog, paths)
             wanted = {link.path for link in plan.links}
             plan.removes = [r.path for r in records if r.path not in wanted]
-            leaving = [path for path in plan.removes if _is_dots(path, records)]
+            leaving = [path for path in plan.removes if is_dots(path, records)]
             for link in plan.links:
                 owner = owners.get(link.path, config.name)
                 if owner != config.name:
@@ -138,7 +133,7 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
                 if any(folder in leaving for folder in link.path.parents):
                     continue  # its folder is one of dot's own links, about to go
                 _check_destination(link, catalog, paths)
-                if occupied(link.path) and not points_to(link.path, link.target) and not _is_dots(link.path, records):
+                if occupied(link.path) and not points_to(link.path, link.target) and not is_dots(link.path, records):
                     plan.moves.append(link.path)
         except (DotError, OSError) as e:
             plan.error = str(e)

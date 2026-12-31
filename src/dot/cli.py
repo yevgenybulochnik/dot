@@ -22,7 +22,7 @@ from dot.errors import DotError
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import load_profile, load_state, locked, save_profile
-from dot.tools import ToolPlan, carry_out, plan_installs
+from dot.tools import ToolPlan, carry_out, plan_installs, uninstall
 from dot.versions import latest_versions
 
 
@@ -169,6 +169,35 @@ def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
             size = f", {plan.asset.size / 1e6:.1f} MB" if plan.asset.size else ""
             note = f"{plan.asset.name}{size}"
         say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint(note, DIM)}")
+    show_moves([path for plan in plans for path in plan.moves], "uninstall", paths)
+
+
+def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
+    with locked(paths):
+        state, profile = load_state(paths), load_profile(paths)
+        names = []
+        for name in dict.fromkeys(args.names):
+            if name in state.tools:
+                names.append(name)
+            else:
+                say(f"{name}: not installed by dot, so dot leaves it alone")
+        if not names:
+            return 0
+        say(paint("Uninstall", BOLD))
+        for name in names:
+            tool = state.tools[name]
+            say(f"  {name} {tool.version}")
+            for record in tool.links:
+                if record.backup:
+                    say(paint(f"    puts back {paths.tilde(record.path)}", DIM))
+        if not confirm("Go ahead?", args.yes):
+            say("Nothing changed.")
+            return 0
+        for name in names:
+            uninstall(name, state, paths)
+            profile.tools = [t for t in profile.tools if t != name]
+        save_profile(profile, paths)
+    return 0
 
 
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
@@ -220,10 +249,14 @@ def show_plans(plans: list[LinkPlan], paths: Paths) -> None:
         say(f"  link  {plan.config.name:<{width}}  {paint(detail, DIM)}")
         for path in plan.removes:
             say(f"        removes {paths.tilde(path)}, which it no longer has")
-    if moves := [path for plan in plans if not plan.error for path in plan.moves]:
-        say(paint("Moved aside first (dot unlink puts them back)", BOLD))
-        for path in moves:
-            say(f"  {paths.tilde(path)} ({describe(path, paths)})")
+    show_moves([path for plan in plans if not plan.error for path in plan.moves], "unlink", paths)
+
+
+def show_moves(moves: list[Path], undo: str, paths: Paths) -> None:
+    if moves:
+        say(paint(f"Moved aside first (dot {undo} puts them back)", BOLD))
+    for path in moves:
+        say(f"  {paths.tilde(path)} ({describe(path, paths)})")
 
 
 def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
@@ -285,6 +318,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="*", metavar="TOOL")
     p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
+    p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
+    p.add_argument("names", nargs="+", metavar="TOOL")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing them")
     p = add("unlink", cmd_unlink, "remove configs' links and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="CONFIG")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing links")

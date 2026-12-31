@@ -28,7 +28,7 @@ class Record:
 
 @dataclass
 class ToolRecord:
-    """A tool dot installed."""
+    """A tool dot installed. It's enough to uninstall it, even once dot.toml no longer has it."""
 
     method: str
     version: str

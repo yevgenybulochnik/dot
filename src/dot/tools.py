@@ -3,13 +3,14 @@
 import ctypes.util
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dot import releases, system
 from dot.catalog import Catalog, Tool
 from dot.errors import DotError
-from dot.links import apply_links
+from dot.links import Link, apply_links, is_dots, occupied, points_to, remove_link
+from dot.output import say
 from dot.paths import Paths
 from dot.state import State, ToolRecord, save_state
 from dot.versions import Latest
@@ -38,6 +39,7 @@ class ToolPlan:
     version: str | None = None
     asset: releases.Asset | None = None
     note: str = ""
+    moves: list[Path] = field(default_factory=list)
 
 
 def plan_installs(
@@ -53,7 +55,20 @@ def plan_installs(
         return plan
 
     with ThreadPoolExecutor(8) as pool:
-        return list(pool.map(make, names))
+        plans = list(pool.map(make, names))
+    for plan in plans:
+        if plan.action != "install":
+            continue
+        record = state.tools.get(plan.tool.name)
+        for link in releases.bin_links(plan.tool, paths):
+            if _in_the_way(link, record):
+                plan.moves.append(link.path)
+    return plans
+
+
+def _in_the_way(link: Link, record: ToolRecord | None) -> bool:
+    ours = points_to(link.path, link.target) or is_dots(link.path, record.links if record else [])
+    return occupied(link.path) and not ours
 
 
 def _plan(plan: ToolPlan, latest: Latest, state: State) -> None:
@@ -74,3 +89,12 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
     record = state.tools[tool.name] = ToolRecord(tool.method, plan.version)
     apply_links(releases.bin_links(tool, paths), record.links, backups, paths)
     save_state(state, paths)
+
+
+def uninstall(name: str, state: State, paths: Paths) -> None:
+    """Works from dot's record alone, so a tool that's gone from dot.toml can still be uninstalled."""
+    for link in state.tools.pop(name).links:
+        remove_link(link, paths)
+    shutil.rmtree(releases.folder_of(name, paths))
+    save_state(state, paths)
+    say(f"uninstalled {name}")

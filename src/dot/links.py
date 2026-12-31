@@ -31,6 +31,11 @@ def points_to(path: Path, target: Path) -> bool:
     return path.is_symlink() and real_place(path.parent / os.readlink(path)) == real_place(target)
 
 
+def is_dots(path: Path, records: list[Record]) -> bool:
+    """Whether what's at path is still a link dot made."""
+    return any(r.path == path and points_to(path, r.target) for r in records)
+
+
 def is_inside(path: Path, folder: Path) -> bool:
     """Whether path is really in folder, for example because one of its parents is a link into it."""
     return real_place(path).is_relative_to(os.path.realpath(folder))
@@ -89,7 +94,7 @@ def apply_links(
             if dotfiles and is_inside(link.path, dotfiles):  # moving it aside would move the dotfiles
                 raise DotError(f"{paths.tilde(link.path)} is already inside {paths.tilde(dotfiles)}")
             moved = None
-            if occupied(link.path) and not (record and points_to(link.path, record.target)):
+            if occupied(link.path) and not is_dots(link.path, records):
                 moved = move_aside(link.path, backups, paths)
             try:
                 make_symlink(link)
