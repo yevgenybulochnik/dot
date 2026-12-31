@@ -2,6 +2,7 @@
 
 from dot.catalog import Tool
 from dot.methods.base import Installed, Method
+from dot.methods.git import Git
 from dot.methods.packages import SystemPackage
 from dot.methods.releases import GitHubRelease
 from dot.methods.uv import UvTool
@@ -23,6 +24,6 @@ METHODS: dict[str, Method] = {
     "github-release": GitHubRelease(),
     "download": NotYet(),
     "uv-tool": UvTool(),
-    "git": NotYet(),
+    "git": Git(),
     "system": SystemPackage(),
 }

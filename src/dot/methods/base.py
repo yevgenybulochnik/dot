@@ -31,6 +31,7 @@ class Step:
     detail: str  # for the plan
     exact: bool = True  # this version was asked for, not just the latest
     asset: Asset | None = None  # releases: the file to download
+    clone: bool = False  # git: start a new checkout instead of using the one there
 
 
 @dataclass

@@ -1,0 +1,102 @@
+"""Git checkouts, kept in ~/.local/share/dot/NAME.
+
+A tool sits on its latest GitHub release tag.
+"""
+
+import shutil
+from pathlib import Path
+
+from dot import net
+from dot.catalog import Tool
+from dot.errors import DotError
+from dot.links import move_aside
+from dot.methods.base import Installed, Method, Step, folder_of
+from dot.paths import Paths
+from dot.state import ToolRecord
+from dot.system import last_lines, run, try_run
+from dot.versions import tags_for, version_of
+
+NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0"}  # fail instead of asking for a password nobody can see
+SHORT = 7  # characters of a commit to show
+
+
+def _git(*args: str | Path, timeout: int = 60) -> str:
+    return run(["git", *args], timeout=timeout, env=NO_PROMPT).strip()
+
+
+def _url(tool: Tool) -> str:
+    return f"{net.GITHUB}/{tool.repo}.git"
+
+
+class Git(Method):
+    def source(self, tool: Tool) -> str:
+        return f"github:{tool.repo}"
+
+    def fetch_latest(self, tool: Tool) -> str:
+        if not tool.repo:
+            raise DotError("dot can only follow release tags so far, so it needs a repo")
+        return net.latest_tag(tool.repo)
+
+    def version_of(self, tool: Tool, tag: str) -> str:
+        return version_of(tool, tag)
+
+    def find(self, tool: Tool, paths: Paths) -> Installed:
+        return Installed("other" if any(folder.is_dir() for folder in tool.elsewhere) else "missing")
+
+    def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
+        return self._version_at(tool, folder_of(tool.name, paths))
+
+    def _version_at(self, tool: Tool, folder: Path) -> str | None:
+        if not (folder / ".git").exists():
+            return None
+        on_a_tag, tag, _ = try_run(["git", "-C", folder, "describe", "--tags", "--exact-match"], timeout=10)
+        if on_a_tag:
+            return version_of(tool, tag.strip())
+        worked, commit, _ = try_run(["git", "-C", folder, "rev-parse", "HEAD"], timeout=10)
+        return commit[:SHORT] if worked else None
+
+    def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
+        if not shutil.which("git"):
+            raise DotError("git isn't installed")
+        folder = folder_of(tool.name, paths)
+        if record and self._version_at(tool, folder):
+            return Step(version, f"git checkout in {paths.tilde(folder)}", exact=not latest)
+        detail = f"git clone {_url(tool)}"
+        if folder.exists():
+            detail += f", after moving {paths.tilde(folder)} aside (it isn't a checkout dot knows)"
+        if tool.setup:
+            detail += ", then its setup"
+        return Step(version, detail, exact=not latest, clone=True)
+
+    def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
+        folder = folder_of(tool.name, paths)
+        if step.clone:
+            self._clone(tool, step.version, folder, backups, paths)
+        else:
+            _git("-C", folder, "fetch", "--quiet", "--tags", "--force", timeout=600)
+            self._check_out(tool, step.version, folder)
+        return self._version_at(tool, folder) or step.version
+
+    def _clone(self, tool: Tool, version: str, folder: Path, backups: Path, paths: Paths) -> None:
+        # Never deleted: it may hold more than the checkout, like the Node.js versions in nvm's.
+        moved = move_aside(folder, backups, paths) if folder.exists() else None
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            _git("clone", "--quiet", _url(tool), folder, timeout=600)
+            self._check_out(tool, version, folder)
+            if tool.setup:
+                worked, out, error = try_run(["bash", "-c", tool.setup], timeout=1800, cwd=folder)
+                if not worked:
+                    raise DotError(f"its setup failed:\n{last_lines(error or out)}")
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)  # half set up is worse than not there
+            if moved:
+                shutil.move(moved, folder)
+            raise
+
+    def _check_out(self, tool: Tool, version: str, folder: Path) -> None:
+        for tag in tags_for(tool, version):
+            if try_run(["git", "-C", folder, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], timeout=10)[0]:
+                _git("-C", folder, "-c", "advice.detachedHead=false", "checkout", "--quiet", f"refs/tags/{tag}")
+                return
+        raise DotError(f"{tool.repo} has no release {version}")

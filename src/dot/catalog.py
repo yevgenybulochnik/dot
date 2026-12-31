@@ -65,6 +65,7 @@ class Tool:
     man: tuple[str, ...]  # patterns for the man pages in the release
     completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
     package: str  # uv-tool: its name on PyPI
+    setup: str  # git: a bash command run in the checkout after cloning it
 
     @property
     def command(self) -> str:
@@ -165,7 +166,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     method = entry.get("method", "github-release")
     if method not in METHODS:
         raise DotError(f"{where} has an unknown method, {method} (use one of {', '.join(METHODS)})")
-    if method == "git" and ("url" in entry) == ("repo" in entry):
+    if method == "git" and bool(entry.get("url")) == bool(entry.get("repo")):
         raise DotError(f"{where} needs a url or a repo (one of them)")
     bins = _bins(where, entry.get("bin", [] if method == "git" or "lib" in entry else [name]))
     if method == "github-release" and (missing := [key for key in ("repo", "asset") if key not in entry]):
@@ -218,6 +219,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
         completions=entry.get("completions", {}),
         package=entry.get("package", name),
+        setup=entry.get("setup", ""),
     )
 
 

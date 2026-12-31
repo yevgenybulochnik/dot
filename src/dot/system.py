@@ -1,5 +1,6 @@
 """This machine: its OS and CPU, and running other programs."""
 
+import os
 import platform
 import shlex
 import subprocess
@@ -11,7 +12,9 @@ OS = {"Linux": "linux", "Darwin": "macos"}.get(platform.system(), platform.syste
 ARCH = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
 
 
-def try_run(command: list[str | Path], timeout: int) -> tuple[bool, str, str]:
+def try_run(
+    command: list[str | Path], timeout: int, cwd: Path | None = None, env: dict[str, str] | None = None
+) -> tuple[bool, str, str]:
     """Whether a command worked, with its output and errors. It never waits for input."""
     try:
         result = subprocess.run(
@@ -20,6 +23,8 @@ def try_run(command: list[str | Path], timeout: int) -> tuple[bool, str, str]:
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=timeout,
+            cwd=cwd,
+            env={**os.environ, **(env or {})},
         )
     except (OSError, subprocess.SubprocessError) as e:
         return False, "", str(e)
@@ -27,9 +32,9 @@ def try_run(command: list[str | Path], timeout: int) -> tuple[bool, str, str]:
     return result.returncode == 0, out, err.strip() or f"exit code {result.returncode}"
 
 
-def run(command: list[str | Path], timeout: int) -> str:
+def run(command: list[str | Path], timeout: int, env: dict[str, str] | None = None) -> str:
     """A command's output. If it fails, the error says why."""
-    worked, out, error = try_run(command, timeout)
+    worked, out, error = try_run(command, timeout, env=env)
     if not worked:
         raise DotError(f"{shlex.join(map(str, command))} failed:\n{last_lines(error)}")
     return out
