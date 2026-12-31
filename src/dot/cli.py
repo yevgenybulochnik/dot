@@ -7,25 +7,18 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from dot import planning
 from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
-from dot.configs import config_status, missing_tools, plan_links, short_destinations, unlink_config
+from dot.configs import config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.latest import latest_versions
-from dot.methods import METHODS
-from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
+from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, since, warn
 from dot.paths import Paths
-from dot.run import Plans, confirm, run_plans
-from dot.session import Session, open_catalog, open_session
-from dot.state import State, load_profile, load_state, locked, save_profile
-from dot.tools import (
-    ToolPlan,
-    detect_all,
-    plan_installs,
-    plan_rollbacks,
-    plan_upgrades,
-    tool_status,
-    uninstall,
-)
+from dot.remove import carry_out_removal, show_removal
+from dot.run import confirm, run_plans
+from dot.session import Session, left_behind, open_catalog, open_session
+from dot.state import State, load_profile, load_state, locked, save_profile, set_holds
+from dot.tools import detect_all, tool_note, tool_status
 
 
 def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
@@ -80,12 +73,8 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
         print_table(TOOL_HEADER, rows, 3)
         say(paint(f"\n{summary}", DIM))
     if not names:
-        for kind, gone, remove in (
-            ("config", set(state.configs) - set(catalog.configs), "unlink"),
-            ("tool", set(state.tools) - set(catalog.tools), "uninstall"),
-        ):
-            for name in sorted(gone):
-                warn(f"{kind} {name} is no longer in {FILE_NAME}: dot {remove} {name} removes it")
+        for message in left_behind(session):
+            warn(message)
     return 0
 
 
@@ -94,8 +83,7 @@ def show_configs(names: list[str], catalog: Catalog, state: State, paths: Paths,
     rows = []
     for name, status in statuses.items():
         config = catalog.configs[name]
-        needs = missing_tools(config, catalog, paths)
-        note = "; ".join(x for x in (status.note, needs and f"needs {', '.join(needs)}") if x)
+        note = config_note(status, missing_tools(config, catalog, paths))
         rows.append([name, status.label, short_destinations(config, paths), note])
     print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
     if not each_link:
@@ -122,26 +110,13 @@ def tool_rows(tools: list[Tool], session: Session, args: argparse.Namespace) -> 
     for tool in tools:
         now, newest = installed[tool.name], latest.get(tool.name)
         status = tool_status(tool, now, newest, tool.name in session.profile.hold)
-        notes = [now.note]
-        if status == "! changed":
-            notes.append(f"{FILE_NAME} pins {tool.pin}: dot install {tool.name} switches to it")
-        if newest and newest.error:
-            notes.append(f"check failed: {newest.error}")
         shown = (newest.version or "?") if newest else "-"
-        rows.append([tool.name, now.version or "-", shown, status, "; ".join(note for note in notes if note)])
+        rows.append([tool.name, now.version or "-", shown, status, tool_note(tool, now, newest, status)])
     upgrades = sum(row[3].startswith("↑") for row in rows)
     summary = f"{plural(len(rows), 'tool')}, {plural(upgrades, 'upgrade')}"
     if checked := [newest.checked for newest in latest.values() if newest.checked]:
-        summary += f", latest versions checked {age(time.time() - min(checked))}"
+        summary += f", latest versions checked {since(time.time() - min(checked))}"
     return rows, summary
-
-
-def age(seconds: float) -> str:
-    if seconds < 90:
-        return "just now"
-    if seconds < 5400:
-        return f"{seconds / 60:.0f} min ago"
-    return f"{seconds / 3600:.0f} h ago" if seconds < 172800 else f"{seconds / 86400:.0f} days ago"
 
 
 def cmd_outdated(args: argparse.Namespace, paths: Paths) -> int:
@@ -192,199 +167,76 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         if not requested:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
         check_tools(requested, session.catalog)
-        plans = Plans(tools=install_plans(requested, session, deps=not args.no_deps), remember=True)
+        plans = planning.install(requested, session, deps=not args.no_deps)
         code = run_plans(plans, session, args.yes)
     if skipped := [plan.tool.name for plan in plans.tools if plan.action == "skip" and plan.asked and not args.all]:
         say(paint(f"Not installed: {', '.join(skipped)}", RED))
     return 1 if skipped else code
 
 
-def install_plans(requested: dict[str, str | None], session: Session, deps: bool = True) -> list[ToolPlan]:
-    catalog, state, paths = session.catalog, session.state, session.paths
-    names = catalog.with_requires(requested) if deps else list(requested)
-    tools = [catalog.tools[name] for name in names]
-    installed = detect_all(tools, state, paths)
-    here = ("dot", "uv", "system")
-    unknown = [t for t in tools if requested.get(t.name) or (installed[t.name].source not in here and not t.pin)]
-    return plan_installs(requested, names, catalog, installed, latest_versions(unknown, paths), state, paths)
-
-
 def cmd_upgrade(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         session = open_session(paths)
-        catalog, state = session.catalog, session.state
         if not args.names and not args.all:
             raise DotError("name the tools to upgrade (dot outdated shows them), or pass --all")
-        check_tools(args.names, catalog)
-        tools = [tool for name, tool in catalog.tools.items() if name in (state.tools if args.all else args.names)]
-        installed = detect_all(tools, state, paths)
-        latest = latest_versions([tool for tool in tools if tool.name in state.tools], paths, refresh=True)
-        plans = plan_upgrades(tools, not args.all, installed, latest, session.profile.hold, state, paths)
-        # With --all, only what upgrades (or can't) and what's held: the rest is up to date.
-        shown = [p for p in plans if not args.all or p.action != "keep" or p.tool.name in session.profile.hold]
-        if shown:
-            code = run_plans(Plans(tools=shown), session, args.yes, not_done="Not upgraded")
-        if not any(plan.changes for plan in plans):
-            say("Nothing to upgrade.")
-        return code if shown else 0
+        check_tools(args.names, session.catalog)
+        plans = planning.upgrade(None if args.all else args.names, session)
+        return run_plans(plans, session, args.yes, not_done="Not upgraded")
 
 
 def cmd_rollback(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         session = open_session(paths)
         check_tools(args.names, session.catalog)
-        tools = [session.catalog.tools[name] for name in dict.fromkeys(args.names)]
-        plans = Plans(tools=plan_rollbacks(tools, session.state, paths))
-        return run_plans(plans, session, args.yes, not_done="Not rolled back")
+        return run_plans(planning.rollback(args.names, session), session, args.yes, not_done="Not rolled back")
 
 
 def cmd_hold(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
-        state, profile = load_state(paths), load_profile(paths)
-        if other := [name for name in args.names if name not in state.tools and name not in profile.hold]:
-            raise DotError(f"not installed by dot: {', '.join(other)}")
-        for name in args.names:
-            if args.command == "unhold":
-                profile.hold.pop(name, None)
-            elif name in state.tools:
-                profile.hold[name] = state.tools[name].version
-        save_profile(profile, paths)
-    say(f"Held: {', '.join(f'{name} {version}' for name, version in sorted(profile.hold.items())) or 'nothing'}")
+        held = set_holds(args.names, args.command == "hold", paths).hold
+    say(f"Held: {', '.join(f'{name} {version}' for name, version in sorted(held.items())) or 'nothing'}")
     return 0
-
-
-def held_version(tool: Tool, session: Session) -> str | None:
-    """The version a held tool should get on a machine that doesn't have it yet."""
-    if tool.name in session.state.tools or tool.pin or tool.url:
-        return None
-    return session.profile.hold.get(tool.name)
 
 
 def cmd_sync(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         session = open_session(paths)
-        catalog, profile = session.catalog, session.profile
-        for kind, names, known in (
-            ("tool", profile.tools, catalog.tools),
-            ("config", profile.configs, catalog.configs),
-        ):
-            for name in names:
-                if name not in known:
-                    warn(f"{kind} {name} is in {paths.tilde(paths.profile)} but no longer in {FILE_NAME}: skipped")
-        tools = [name for name in profile.tools if name in catalog.tools]
-        configs = [catalog.configs[name] for name in profile.configs if name in catalog.configs]
-        if not tools and not configs:
-            say(f"{paths.tilde(paths.profile)} lists nothing yet: dot install and dot link add to it.")
-            return 0
-        requested = {name: held_version(catalog.tools[name], session) for name in tools}
-        plans = Plans(
-            [plan for plan in install_plans(requested, session) if plan.action != "keep"],
-            [plan for plan in plan_links(configs, catalog, session.state, paths) if plan.error or not plan.is_done],
-        )
-        if not plans.tools and not plans.configs:
-            say(f"Everything is in place: {plural(len(tools), 'tool')} and {plural(len(configs), 'config')}.")
-            return 0
-        return run_plans(plans, session, args.yes)
-
-
-def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
-    try:
-        catalog = open_catalog(paths)
-    except DotError:  # it's only a hint: uninstalling works without a catalog
-        return []
-    linked = [config for name, config in catalog.configs.items() if name in state.configs]
-    return [config.name for config in linked if tool in catalog.needed_tools(config)]
-
-
-def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
-    with locked(paths):
-        state, profile = load_state(paths), load_profile(paths)
-        names = []
-        for name in dict.fromkeys(args.names):
-            if name in state.tools:
-                names.append(name)
-            else:
-                say(f"{name}: not installed by dot, so dot leaves it alone")
-        if not names:
-            return 0
-        say(paint("Uninstall", BOLD))
-        for name in names:
-            tool = state.tools[name]
-            say(f"  {name} {tool.version}")
-            say(paint(f"    {METHODS[tool.method].removal(name, tool, paths)}", DIM))
-            if users := linked_configs_that_need(name, state, paths):
-                say(f"    still needed by {plural(len(users), 'linked config')}: {', '.join(users)}")
-            for record in tool.links:
-                if record.backup:
-                    say(paint(f"    puts back {paths.tilde(record.path)}", DIM))
-        if not confirm("Go ahead?", args.yes):
-            say("Nothing changed.")
-            return 0
-        failed = []
-        for name in names:
-            try:
-                uninstall(name, state, paths)
-                say(f"uninstalled {name}")
-            except (DotError, OSError) as e:
-                failed.append(name)
-                say(f"{paint('failed', RED)} {name}: {e}")
-                continue
-            profile.tools = [t for t in profile.tools if t != name]
-            profile.hold.pop(name, None)
-        save_profile(profile, paths)
-    return 1 if failed else 0
+        return run_plans(planning.sync(session), session, args.yes)
 
 
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         session = open_session(paths)
-        catalog = session.catalog
-        names = list(catalog.configs) if args.all else list(dict.fromkeys(args.names))
+        names = list(session.catalog.configs) if args.all else args.names
         if not names:
             raise DotError("name the configs to link (dot list shows them), or pass --all")
-        check_configs(names, catalog)
-        plans = plan_links([catalog.configs[name] for name in names], catalog, session.state, paths)
-        return run_plans(Plans(configs=plans, remember=True), session, args.yes)
+        check_configs(names, session.catalog)
+        return run_plans(planning.link(names, session), session, args.yes)
 
 
-def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
+def cmd_remove(args: argparse.Namespace, paths: Paths) -> int:
+    """dot uninstall and dot unlink."""
+    kind, done = ("tool", "installed") if args.command == "uninstall" else ("config", "linked")
     with locked(paths):
         state, profile = load_state(paths), load_profile(paths)
-        names = []
-        for name in dict.fromkeys(args.names):
-            if name in state.configs:
-                names.append(name)
-            else:
-                say(f"{name}: not linked by dot, so dot leaves it alone")
+        names, known = list(dict.fromkeys(args.names)), state.tools if kind == "tool" else state.configs
+        for name in names:
+            if name not in known:
+                say(f"{name}: not {done} by dot, so dot leaves it alone")
+        names = [name for name in names if name in known]
         if not names:
             return 0
-        say(paint("Unlink", BOLD))
-        for name in names:
-            records = state.configs[name]
-            say(f"  {name}")
-            for record in records:
-                back = ", and puts back what was there" if record.backup else ""
-                say(paint(f"    removes {paths.tilde(record.path)}{back}", DIM))
+        show_removal(kind, names, state, paths)
         if not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
-        failed = []
-        for name in names:
-            try:
-                unlink_config(name, state, paths)
-            except OSError as e:
-                failed.append(name)
-                say(f"{paint('failed', RED)} {name}: {e}")
-                continue
-            profile.configs = [c for c in profile.configs if c != name]
-            say(f"unlinked {name}")
-        save_profile(profile, paths)
-    return 1 if failed else 0
+        return 1 if carry_out_removal(kind, names, state, profile, paths) else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dot", description="Install the tools your dotfiles use and link their configs, per user, with no sudo."
+        prog="dot",
+        description="Install the tools your dotfiles use and link their configs, per user, with no sudo.",
     )
     commands = parser.add_subparsers(metavar="COMMAND")
 
@@ -425,10 +277,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="+", metavar="TOOL")
     p = add("sync", cmd_sync, "install and link everything this machine's profile lists, and repair what's broken")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
-    p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
+    p = add("uninstall", cmd_remove, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing them")
-    p = add("unlink", cmd_unlink, "remove configs' links and put back what they replaced")
+    p = add("unlink", cmd_remove, "remove configs' links and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="CONFIG")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing links")
     return parser

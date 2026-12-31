@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from dot import system
-from dot.catalog import Catalog, Tool
+from dot.catalog import FILE_NAME, Catalog, Tool
 from dot.errors import DotError
 from dot.latest import Latest
 from dot.links import Link, apply_links, is_dots, occupied, points_to, remove_link
@@ -96,6 +96,15 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None, held: b
     return {"same": "✓ latest", "upgrade": "↑ upgrade", "differs": "≠ differs"}[
         compare(tool, installed.version, latest.version)
     ]
+
+
+def tool_note(tool: Tool, installed: Installed, latest: Latest | None, status: str) -> str:
+    notes = [installed.note]
+    if status == "! changed":
+        notes.append(f"{FILE_NAME} pins {tool.pin}: dot install {tool.name} switches to it")
+    if latest and latest.error:
+        notes.append(f"check failed: {latest.error}")
+    return "; ".join(note for note in notes if note)
 
 
 # --- installing -------------------------------------------------------------------

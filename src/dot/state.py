@@ -137,6 +137,20 @@ def load_profile(paths: Paths) -> Profile:
     return profile
 
 
+def set_holds(names: list[str], hold: bool, paths: Paths) -> Profile:
+    """Hold tools at the version they have, or let them go."""
+    state, profile = load_state(paths), load_profile(paths)
+    if other := [name for name in names if name not in state.tools and name not in profile.hold]:
+        raise DotError(f"not installed by dot: {', '.join(other)}")
+    for name in names:
+        if not hold:
+            profile.hold.pop(name, None)
+        elif name in state.tools:
+            profile.hold[name] = state.tools[name].version
+    save_profile(profile, paths)
+    return profile
+
+
 def save_profile(profile: Profile, paths: Paths) -> None:
     def quoted(value: str) -> str:
         return json.dumps(value, ensure_ascii=False)

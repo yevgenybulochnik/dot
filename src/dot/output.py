@@ -25,6 +25,14 @@ def plural(count: int, word: str) -> str:
     return f"{count} {word}{'s' * (count != 1)}"
 
 
+def since(seconds: float) -> str:
+    if seconds < 90:
+        return "just now"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min ago"
+    return f"{seconds / 3600:.0f} h ago" if seconds < 172800 else f"{seconds / 86400:.0f} days ago"
+
+
 def print_table(header: list[str], rows: list[list[str]], status_column: int) -> None:
     """Columns padded to fit, the status coloured, and after them a dim note with no heading."""
     widths = [max(len(row[i]) for row in [header, *rows]) for i in range(len(header))]

@@ -24,6 +24,7 @@ class Plans:
     tools: list[ToolPlan] = field(default_factory=list)
     configs: list[LinkPlan] = field(default_factory=list)
     remember: bool = False  # add what was asked for to this machine's profile, for dot sync
+    nothing: str = ""  # what to say when there's nothing to change
 
     @property
     def has_changes(self) -> bool:
@@ -60,17 +61,24 @@ def confirm(question: str, yes: bool) -> bool:
 
 def run_plans(plans: Plans, session: Session, yes: bool, not_done: str = "Not installed") -> int:
     """The whole flow for the command line. Returns the exit code."""
-    show_plans(plans, session.paths)
-    if plans.needs_a_yes and not confirm("Go ahead?", yes):
-        say("Nothing changed.")
-        return 0
-    say()
+    if plans.tools or plans.configs:
+        show_plans(plans, session.paths)
+        if plans.needs_a_yes and not confirm("Go ahead?", yes):
+            say("Nothing changed.")
+            return 0
+        say()
+    return carry_out_and_report(plans, session, not_done)
+
+
+def carry_out_and_report(plans: Plans, session: Session, not_done: str = "Not installed") -> int:
     result = carry_out_plans(plans, session)
     show_next_steps(plans, result, session)
     if result.failed_tools:
         say(paint(f"{not_done}: {', '.join(result.failed_tools)}", RED))
     if result.failed_configs:
         say(paint(f"Not linked: {', '.join(result.failed_configs)}", RED))
+    if plans.nothing and not plans.has_changes:
+        say(plans.nothing)
     return 1 if result.failed_tools or result.failed_configs else 0
 
 

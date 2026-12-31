@@ -83,6 +83,10 @@ def config_status(config: Config, catalog: Catalog, state: State, paths: Paths) 
     return ConfigStatus("✓ linked", "", links)
 
 
+def config_note(status: ConfigStatus, needs: list[str]) -> str:
+    return "; ".join(note for note in (status.note, needs and f"needs {', '.join(needs)}") if note)
+
+
 def _some(items: list[str], most: int = 2) -> str:
     more = len(items) - most
     return ", ".join(items[:most]) + (f" and {more} more" if more > 0 else "")
