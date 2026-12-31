@@ -56,8 +56,8 @@ class Screen:
         await self.pilot.press("escape")
         await self.loaded()
 
-    def rows(self, table: str = "tools") -> dict[str, str]:
-        found = self.app.screen.query_one(f"#{table}", DataTable)
+    def rows(self, table: str = "") -> dict[str, str]:
+        found = self.app.screen.query_one(f"#{table or self.main.tab}", DataTable)
         return {key.value: " | ".join(map(str, found.get_row(key))) for key in found.rows}
 
     @property

@@ -19,7 +19,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, RichLog, Static
+from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
 
 from dot import planning
 from dot.errors import DotError
@@ -291,6 +291,7 @@ class MainScreen(Screen[None]):
     def __init__(self, paths: Paths):
         super().__init__()
         self.paths = paths
+        self.tab = "tools"
         self.overview: Overview | None = None
         self.selected: set[str] = set()
         self.only: str | None = None  # it can show just the upgrades, or what's missing
@@ -298,7 +299,8 @@ class MainScreen(Screen[None]):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield VimTable(id="tools", cursor_type="row", zebra_stripes=True)
+        with TabbedContent(id="tabs"), TabPane("Tools", id="tools-tab"):
+            yield VimTable(id="tools", cursor_type="row", zebra_stripes=True)
         with VerticalScroll(id="detail", can_focus=False):
             yield Static(id="detail-text")
         yield Footer()
@@ -331,7 +333,7 @@ class MainScreen(Screen[None]):
     # --- drawing
 
     def table(self) -> DataTable:
-        return self.query_one("#tools", DataTable)
+        return self.query_one(f"#{self.tab}", DataTable)
 
     def current(self) -> str | None:
         table = self.table()
@@ -516,7 +518,8 @@ class DotApp(App[None]):
     ENABLE_COMMAND_PALETTE = False
     VERTICAL_BREAKPOINTS = [(0, "-short"), (28, "-tall")]
     CSS = """
-    #tools { height: 1fr; }
+    #tabs, #tabs > ContentSwitcher, #tabs TabPane, #tools { height: 1fr; }
+    #tabs TabPane { padding: 0; }
     /* A fixed height, so the table doesn't jump. */
     #detail { height: 9; padding: 0 1; border-top: solid $primary; }
     .-short #detail { height: 5; }
