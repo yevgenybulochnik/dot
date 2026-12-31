@@ -90,3 +90,37 @@ def test_needed_tools_come_after_what_they_require(load):
 def test_mistakes_are_explained(load, text, message):
     with pytest.raises(DotError, match=message):
         load(text)
+
+
+def test_every_mistake_is_listed_at_once(load):
+    with pytest.raises(DotError) as error:
+        load(
+            '[config.git]\nlink = { x = "~/x" }\nrequires = ["gti", "fzf"]\n'
+            '[tool.fzf]\nrepo = "fzf"\nasset = "fzf-{version}"\nbin = ["../fzf"]\n'
+            '[confg.vim]\nlinks = { x = "~/x" }\n'
+            '[config.a.links]\n"../x" = "~/x"\ny = "y"\n'
+        )
+    first, *mistakes = str(error.value).splitlines()
+    assert first.endswith("dot.toml has 8 mistakes:")
+    assert [line.split(" (")[0] for line in mistakes] == [
+        "  config git has an unknown field, link",
+        "  config git requires gti, which isn't a tool here",
+        '  config a: "../x" must be a path inside the dotfiles folder',
+        '  config a: "y" must start with ~/, {config}/, {data}/ or /',
+        '  tool fzf: bin "../fzf" must be a path inside the release',
+        '  tool fzf: repo must be "owner/name", as on GitHub',
+        "  tool fzf: asset can't use {version}, only {os} and {arch}",
+        "  use [tool.NAME] or [config.NAME], not [confg]",
+    ]
+
+
+def test_mistakes_that_follow_from_another_are_left_out(load):
+    with pytest.raises(DotError) as error:
+        load(
+            '[config.a]\nlinks = { x = "~/x" }\nrequires = ["b", "c"]\n'
+            '[tool.b]\nrepoo = "b/b"\nasset = "b"\n[tools.c]\nmethod = "system"\n'
+        )
+    assert [line.strip().split(" (")[0] for line in str(error.value).splitlines()[1:]] == [
+        "tool b has an unknown field, repoo",
+        "use [tool.NAME] or [config.NAME], not [tools]",
+    ]
