@@ -3,23 +3,35 @@
 Install the tools my dotfiles use and link their configs, per user, with no sudo.
 
 > [!NOTE]
-> Linking configs works. Installing tools doesn't yet: dot reads the `[tool.NAME]` entries, but only to say which tools a config still needs.
+> dot can link configs and install tools from GitHub releases. Still to come: tools from uv, git, Go and system packages, `upgrade`, `rollback` and `sync`.
 
 ## Use
 
 ```bash
 uv tool install git+https://github.com/yevgenybulochnik/dot
 dot init ~/dotfiles    # the folder with your dot.toml: only needed once
-dot status             # what's linked and what isn't
+dot status             # what's linked and installed, and what isn't
 dot link nvim agents   # or --all
+dot install nvim fzf   # or --all, or fzf@0.60.0 for a given version
+dot outdated           # installed tools with a newer version
 dot unlink nvim
+dot uninstall nvim
 ```
 
 [example/dot.toml](example/dot.toml) shows the file format, and [example/bootstrap.sh](example/bootstrap.sh) sets up a new machine.
 
-- **Nothing is lost:** a file that's in the way is moved to `~/.local/state/dot/backups`, and `dot unlink` puts it back.
+- **Nothing is lost:** a file that's in the way is moved to `~/.local/state/dot/backups`, and `dot unlink` or `dot uninstall` puts it back.
 - **Editing** a linked file changes it in your dotfiles, so there's nothing to run afterwards.
 - **`"folder/*"`** links each item in a folder on its own. Run `dot link` again after adding or removing one; `dot status` shows `! changed` until you do.
+
+### Tools
+
+Each release is kept whole in `~/.local/share/dot/NAME/VERSION`, with links to its commands in `~/.local/bin`, plus its man pages and shell completions. The version before the current one stays on disk.
+
+- **Checksums:** a download that doesn't match the checksum GitHub publishes isn't installed. dot warns when there isn't one.
+- **`pin`** in `dot.toml` keeps a tool on one version. After changing it, run `dot install` again to switch.
+- **Requests:** GitHub allows 60 an hour without a login. dot uses the token from `GITHUB_TOKEN` or `gh auth login` if there is one.
+- **zsh completions** need `fpath=(~/.local/share/zsh/site-functions $fpath)` in `.zshrc`, before `compinit`.
 
 ### Coding agents
 
