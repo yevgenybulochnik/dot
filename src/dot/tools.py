@@ -162,6 +162,11 @@ def _plan(
         else:
             plan.note = installed.note
         return
+    if tool.method == "git" and installed.source == "other":  # a second checkout would compete with it
+        if version:
+            raise DotError(f"it's {installed.note}")
+        plan.note = installed.note
+        return
     now = method.installed(tool, record, paths) if record else None
     if installed.source == "uv":
         now = installed.version

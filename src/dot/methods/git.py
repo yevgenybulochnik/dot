@@ -44,7 +44,11 @@ class Git(Method):
         return version_of(tool, tag) if tool.repo else tag[:SHORT]
 
     def find(self, tool: Tool, paths: Paths) -> Installed:
-        return Installed("other" if any(folder.is_dir() for folder in tool.elsewhere) else "missing")
+        for folder in tool.elsewhere:
+            if folder.is_dir():
+                version = self._version_at(tool, folder)
+                return Installed("other", version, f"in {paths.tilde(folder)}, which dot leaves alone")
+        return Installed("missing")
 
     def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
         return self._version_at(tool, folder_of(tool.name, paths))
