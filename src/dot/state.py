@@ -11,10 +11,11 @@ from dot.paths import Paths
 
 @dataclass
 class Record:
-    """A link dot made."""
+    """A link dot made, and where it moved what was there before."""
 
     path: Path
     target: Path
+    backup: Path | None = None
 
 
 @dataclass
@@ -45,12 +46,17 @@ def load_state(paths: Paths) -> State:
 
 
 def _record(data: dict) -> Record:
-    return Record(Path(data["path"]), Path(data["target"]))
+    return Record(Path(data["path"]), Path(data["target"]), Path(data["backup"]) if data["backup"] else None)
 
 
 def save_state(state: State, paths: Paths) -> None:
     configs = {
-        name: {"links": [{"path": str(r.path), "target": str(r.target)} for r in records]}
+        name: {
+            "links": [
+                {"path": str(r.path), "target": str(r.target), "backup": str(r.backup) if r.backup else None}
+                for r in records
+            ]
+        }
         for name, records in state.configs.items()
     }
     _replace(paths.state_file, json.dumps({"configs": configs}, indent=2, sort_keys=True) + "\n")

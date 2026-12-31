@@ -12,7 +12,7 @@ class Paths:
     home: Path
     config: Path  # ~/.config, for every program
     data: Path  # ~/.local/share, for every program
-    state: Path  # dot's own folder: state.json
+    state: Path  # dot's own folder: state.json and the backups
 
     @classmethod
     def from_env(cls) -> Paths:
@@ -36,6 +36,10 @@ class Paths:
     @property
     def state_file(self) -> Path:
         return self.state / "state.json"
+
+    @property
+    def backups(self) -> Path:
+        return self.state / "backups"
 
     def expand(self, text: str) -> Path:
         """An absolute path from one written with ~, {config} or {data}."""

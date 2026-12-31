@@ -1,9 +1,10 @@
 """Linking configs: working out what a config wants, what's there now, and making the change."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from dot.catalog import Catalog, Config
-from dot.links import Link, apply_links, points_to, remove_link
+from dot.links import Link, apply_links, occupied, points_to, remove_link
 from dot.paths import Paths
 from dot.state import State, save_state
 
@@ -12,33 +13,86 @@ def wanted_links(config: Config, catalog: Catalog) -> list[Link]:
     return [Link(spec.destination, catalog.folder / spec.source) for spec in config.links]
 
 
+def destinations(config: Config, paths: Paths) -> list[str]:
+    return [paths.tilde(spec.destination) for spec in config.links]
+
+
 # --- status -----------------------------------------------------------------------
 
 
 @dataclass
 class ConfigStatus:
     label: str
+    note: str = ""
+    links: list[tuple[Link, str]] = field(default_factory=list)  # each link, and how it is now
 
 
 def config_status(config: Config, catalog: Catalog, paths: Paths) -> ConfigStatus:
-    if all(points_to(link.path, link.target) for link in wanted_links(config, catalog)):
-        return ConfigStatus("✓ linked")
-    return ConfigStatus("- not linked")
+    wanted = wanted_links(config, catalog)
+
+    def now(link: Link) -> str:
+        if points_to(link.path, link.target):
+            return "linked"
+        if occupied(link.path):
+            return f"{describe(link.path, paths)} is there"
+        return "not linked"
+
+    links = [(link, now(link)) for link in wanted]
+    unlinked = [link for link, how in links if how != "linked"]
+    if not unlinked:
+        return ConfigStatus("✓ linked", "", links)
+    in_the_way = [paths.tilde(link.path) for link, how in links if how not in ("linked", "not linked")]
+    return ConfigStatus("- not linked", f"{_some(in_the_way)} will be moved aside" if in_the_way else "", links)
+
+
+def _some(items: list[str], most: int = 2) -> str:
+    more = len(items) - most
+    return ", ".join(items[:most]) + (f" and {more} more" if more > 0 else "")
 
 
 def short_destinations(config: Config, paths: Paths) -> str:
-    return ", ".join(paths.tilde(link.destination) for link in config.links)
+    return _some(destinations(config, paths))
+
+
+def describe(path: Path, paths: Paths) -> str:
+    if path.is_symlink():
+        return f"a link to {paths.tilde(path.readlink())}"
+    return "a folder" if path.is_dir() else "a file"
 
 
 # --- linking ----------------------------------------------------------------------
 
 
-def link_config(config: Config, catalog: Catalog, state: State, paths: Paths) -> None:
-    apply_links(wanted_links(config, catalog), state.configs.setdefault(config.name, []), paths)
+@dataclass
+class LinkPlan:
+    config: Config
+    links: list[Link] = field(default_factory=list)
+    moves: list[Path] = field(default_factory=list)  # in the way: moved aside first
+
+    @property
+    def is_done(self) -> bool:
+        return all(points_to(link.path, link.target) for link in self.links)
+
+
+def plan_links(configs: list[Config], catalog: Catalog) -> list[LinkPlan]:
+    plans = []
+    for config in configs:
+        plan = LinkPlan(config)
+        plans.append(plan)
+        plan.links = wanted_links(config, catalog)
+        for link in plan.links:
+            if occupied(link.path) and not points_to(link.path, link.target):
+                plan.moves.append(link.path)
+    return plans
+
+
+def link_config(plan: LinkPlan, state: State, backups: Path, paths: Paths) -> None:
+    records = state.configs.setdefault(plan.config.name, [])
+    apply_links(plan.links, records, backups, paths)
     save_state(state, paths)
 
 
 def unlink_config(name: str, state: State, paths: Paths) -> None:
     for record in state.configs.pop(name):
-        remove_link(record)
+        remove_link(record, paths)
     save_state(state, paths)

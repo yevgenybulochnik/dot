@@ -3,17 +3,21 @@
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 from dot.catalog import FILE_NAME, Catalog, load_catalog
 from dot.configs import (
+    LinkPlan,
     config_status,
+    describe,
     link_config,
+    plan_links,
     short_destinations,
     unlink_config,
 )
 from dot.errors import DotError
-from dot.output import BOLD, DIM, paint, plural, print_table, say, warn
+from dot.output import BOLD, DIM, GREEN, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import load_profile, load_state, save_profile
 
@@ -78,7 +82,7 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     rows = []
     for name, status in statuses.items():
         config = catalog.configs[name]
-        rows.append([name, status.label, short_destinations(config, paths), ""])
+        rows.append([name, status.label, short_destinations(config, paths), status.note])
     if rows:
         print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
     linked = sum(status.label.startswith("✓") for status in statuses.values())
@@ -99,12 +103,32 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
     if not names:
         raise DotError("name the configs to link (dot list shows them), or pass --all")
     check_configs(names, catalog)
-    for name in names:
-        link_config(catalog.configs[name], catalog, state, paths)
-        say(f"linked {name}")
+    plans = plan_links([catalog.configs[name] for name in names], catalog)
+    show_plans(plans, paths)
+    if any(plan.moves for plan in plans) and not confirm("Go ahead?", args.yes):
+        say("Nothing changed.")
+        return 0
+    backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
+    say()
+    for plan in plans:
+        was_done = plan.is_done
+        link_config(plan, state, backups, paths)
+        say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
     profile.configs += names
     save_profile(profile, paths)
     return 0
+
+
+def show_plans(plans: list[LinkPlan], paths: Paths) -> None:
+    say(paint("Plan", BOLD))
+    width = max(len(plan.config.name) for plan in plans)
+    for plan in plans:
+        detail = "already linked" if plan.is_done else short_destinations(plan.config, paths)
+        say(f"  link  {plan.config.name:<{width}}  {paint(detail, DIM)}")
+    if moves := [path for plan in plans for path in plan.moves]:
+        say(paint("Moved aside first (dot unlink puts them back)", BOLD))
+        for path in moves:
+            say(f"  {paths.tilde(path)} ({describe(path, paths)})")
 
 
 def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
@@ -119,9 +143,11 @@ def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
         return 0
     say(paint("Unlink", BOLD))
     for name in names:
+        records = state.configs[name]
         say(f"  {name}")
-        for record in state.configs[name]:
-            say(paint(f"    removes {paths.tilde(record.path)}", DIM))
+        for record in records:
+            back = ", and puts back what was there" if record.backup else ""
+            say(paint(f"    removes {paths.tilde(record.path)}{back}", DIM))
     if not confirm("Go ahead?", args.yes):
         say("Nothing changed.")
         return 0
@@ -146,10 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("folder", metavar="FOLDER")
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
     add("status", cmd_status, "show which configs are linked")
-    p = add("link", cmd_link, "link configs into place")
+    p = add("link", cmd_link, "link configs into place, moving aside what's there")
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")
-    p = add("unlink", cmd_unlink, "remove configs' links")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before moving files aside")
+    p = add("unlink", cmd_unlink, "remove configs' links and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="CONFIG")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing links")
     return parser
