@@ -19,11 +19,12 @@ from dot.configs import (
     unlink_config,
 )
 from dot.errors import DotError
+from dot.latest import latest_versions
+from dot.methods import METHODS
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import State, load_profile, load_state, locked, save_profile
-from dot.tools import INSTALLABLE, ToolPlan, carry_out, detect_all, plan_installs, tool_status, uninstall
-from dot.versions import latest_versions
+from dot.tools import ToolPlan, carry_out, detect_all, plan_installs, tool_status, uninstall
 
 
 def open_catalog(paths: Paths) -> Catalog:
@@ -210,7 +211,9 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         names = list(requested) if args.no_deps else catalog.with_requires(requested)
         installed = detect_all([catalog.tools[name] for name in names], state, paths)
         unknown = [
-            n for n in names if installed[n].source != "dot" and not requested.get(n) and not catalog.tools[n].pin
+            n
+            for n in names
+            if installed[n].source not in ("dot", "system") and not requested.get(n) and not catalog.tools[n].pin
         ]
         latest = latest_versions([catalog.tools[name] for name in unknown], paths)
         plans = plan_installs(requested, names, catalog, installed, latest, state, paths)
@@ -223,7 +226,7 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         say()
         for plan in changes:
             label = f"{plan.tool.name} {plan.version}"
-            say(paint(f"{'installing' if plan.action == 'install' else 'linking'} {label}", BOLD))
+            say(paint(f"{'installing' if plan.action == 'install' else 'updating'} {label}", BOLD))
             try:
                 carry_out(plan, state, backups, paths)
                 say(f"  {paint('done', GREEN)}")
@@ -249,9 +252,6 @@ def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
     width = max(map(len, labels.values()))
     for plan in plans:
         note = plan.note
-        if plan.asset and plan.action == "install":
-            size = f", {plan.asset.size / 1e6:.1f} MB" if plan.asset.size else ""
-            note = f"{plan.asset.name}{size}" + ("" if plan.asset.sha256 else ", no checksum to check it against")
         if plan.action == "error":
             say(f"  {paint('error  ', RED)}  {plan.tool.name}: {note}")
         elif note:  # nothing to say about a tool that's here some other way
@@ -268,7 +268,7 @@ def after_install(
     if not done:
         return []
     lines = []
-    if str(paths.bin) not in os.environ.get("PATH", "").split(os.pathsep):
+    if any(tool.bins for tool in done) and str(paths.bin) not in os.environ.get("PATH", "").split(os.pathsep):
         lines.append(f"{paths.tilde(paths.bin)} isn't on PATH, so add it to find these commands.")
     zshrc, folder = paths.home / ".zshrc", paths.zsh_completions
     has_completions = any("zsh" in tool.completions for tool in done)
@@ -319,6 +319,7 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
         for name in names:
             try:
                 uninstall(name, state, paths)
+                say(f"uninstalled {name}")
             except OSError as e:
                 failed.append(name)
                 say(f"{paint('failed', RED)} {name}: {e}")
@@ -360,7 +361,7 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
         save_profile(profile, paths)
     for name in done:
         if needs := missing_tools(catalog.configs[name], catalog, paths):
-            can = [need for need in needs if catalog.tools[need].method in INSTALLABLE]
+            can = [need for need in needs if METHODS[catalog.tools[need].method].installs]
             hint = f" (dot install {' '.join(can)})" if can else ""
             say(f"{name} needs tools that aren't installed: {', '.join(needs)}{hint}")
     if failed:

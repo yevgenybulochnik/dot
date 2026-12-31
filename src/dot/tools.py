@@ -1,74 +1,60 @@
-"""Tools: what's installed, what's newer, and making the change."""
+"""Tools: what's installed, what's newer, and making the change. METHODS knows how for each kind."""
 
 import ctypes.util
-import re
-import shlex
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dot import releases, system
+from dot import system
 from dot.catalog import Catalog, Tool
 from dot.errors import DotError
+from dot.latest import Latest
 from dot.links import Link, apply_links, is_dots, occupied, points_to, remove_link
-from dot.output import say, warn
+from dot.methods import METHODS
+from dot.methods.base import Installed, Step, folder_of
+from dot.output import warn
 from dot.paths import Paths
 from dot.state import State, ToolRecord, save_state
-from dot.versions import Latest, compare, version_of
+from dot.versions import compare
 
-INSTALLABLE = ("github-release",)  # the methods dot can install with so far
+
+def is_needed(tool: Tool) -> bool:
+    return not tool.only or tool.only == system.OS
 
 
 def is_installed(tool: Tool, paths: Paths) -> bool:
-    """Whether a tool is here, whoever installed it."""
-    if tool.only and tool.only != system.OS:
-        return True  # not needed here
+    """A quick check that a tool is here, whoever installed it."""
+    if not is_needed(tool):
+        return True
     if tool.lib:
         return ctypes.util.find_library(tool.lib) is not None
     if tool.method == "git":
-        return (paths.tools / tool.name / ".git").exists() or any(folder.is_dir() for folder in tool.elsewhere)
+        folders = [folder_of(tool.name, paths) / ".git", *tool.elsewhere]
+        return any(folder.exists() for folder in folders)
     # A system package counts once all its commands are here; for the rest the main one will do.
-    commands = list(tool.bins) if tool.method == "system" else list(tool.bins)[:1]
+    commands = list(tool.bins) if tool.method == "system" else [tool.command]
     return all(shutil.which(command) for command in commands)
 
 
-@dataclass
-class Installed:
-    source: str  # dot, broken (dot's, but damaged), system, other or missing
-    version: str | None = None
-    note: str = ""
-
-
 def detect(tool: Tool, state: State, paths: Paths) -> Installed:
-    exe = shutil.which(tool.command) if tool.bins else None
-    if record := state.tools.get(tool.name):
-        ours = paths.bin / tool.command
-        if not releases.is_complete(tool, record.version, paths):
-            return Installed("broken", record.version, f"files are missing: dot install {tool.name} repairs it")
-        if not all(points_to(link.path, link.target) for link in releases.bin_links(tool, paths)):
-            return Installed("broken", record.version, f"its links are missing: dot install {tool.name} repairs it")
-        note = ""
-        if not exe:
-            note = f"{paths.tilde(paths.bin)} is not on PATH"
-        elif Path(exe) != ours:
-            note = f"{paths.tilde(exe)} comes before it on PATH"
-        return Installed("dot", record.version, note)
-    if not is_installed(tool, paths):
-        return Installed("missing")
-    if tool.only and tool.only != system.OS:
+    if not is_needed(tool):
         return Installed("system", note=f"not needed on {system.OS}")
-    source = "system" if tool.method == "system" else "other"
-    note = f"{paths.tilde(exe)}, not installed by dot" if source == "other" and exe else ""
-    return Installed(source, _ask_version(tool, exe) if exe else None, note)
-
-
-def _ask_version(tool: Tool, exe: str) -> str | None:
-    """The version of a copy dot didn't install."""
-    program, *args = shlex.split(tool.version_command)
-    _, out, error = system.try_run([exe if program == tool.command else program, *args], timeout=10)
-    found = re.search(tool.version_regex, f"{out}\n{error}")
-    return found[1] if found else None
+    method, record = METHODS[tool.method], state.tools.get(tool.name)
+    if not record:
+        return method.find(tool, paths)
+    version = method.installed(tool, record, paths)
+    if not version:
+        return Installed("broken", record.version, f"files are missing: dot install {tool.name} repairs it")
+    links = method.command_links(tool, paths)
+    if not all(points_to(link.path, link.target) for link in links):
+        return Installed("broken", version, f"its links are missing: dot install {tool.name} repairs it")
+    note, exe = "", shutil.which(tool.command) if tool.bins else None
+    if tool.bins and not exe:
+        note = f"{paths.tilde(paths.bin)} is not on PATH"
+    elif links and Path(exe) != links[0].path:
+        note = f"{paths.tilde(exe)} comes before it on PATH"
+    return Installed("dot", version, note)
 
 
 def detect_all(tools: list[Tool], state: State, paths: Paths) -> dict[str, Installed]:
@@ -102,10 +88,11 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
 class ToolPlan:
     tool: Tool
     asked: bool  # named by the user, not only required by something else
-    action: str = "keep"  # install, relink, keep, skip (dot can't install it yet) or error
+    # install, relink, keep, skip (dot can't install it) or error
+    action: str = "keep"
     version: str | None = None
     old_version: str | None = None  # the version dot replaces
-    asset: releases.Asset | None = None
+    step: Step | None = None
     note: str = ""
     moves: list[Path] = field(default_factory=list)
 
@@ -136,7 +123,7 @@ def plan_installs(
         if plan.action not in ("install", "relink"):
             continue
         me, record = f"tool {plan.tool.name}", state.tools.get(plan.tool.name)
-        for link in releases.bin_links(plan.tool, paths):
+        for link in METHODS[plan.tool.method].command_links(plan.tool, paths):
             if (owner := owners.setdefault(link.path, me)) != me:
                 plan.action, plan.note = "error", f"{paths.tilde(link.path)} is already linked by {owner}"
                 break
@@ -153,41 +140,41 @@ def _in_the_way(link: Link, record: ToolRecord | None) -> bool:
 def _plan(
     plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State, paths: Paths
 ) -> None:
-    tool = plan.tool
-    if tool.method not in INSTALLABLE:
+    tool, method, record = plan.tool, METHODS[plan.tool.method], state.tools.get(plan.tool.name)
+    if installed.source == "system" or not method.installs:
         if installed.source == "missing":
             plan.action, plan.note = "skip", f"not installed, and dot can't install {tool.method} tools yet"
+        else:
+            plan.note = installed.note
         return
-    record = state.tools.get(tool.name)
-    target = version_of(tool, version) if version else tool.pin
-    keep = record and not version and target in (None, record.version)
-    if keep and releases.is_complete(tool, record.version, paths):
-        plan.version = record.version
+    now = method.installed(tool, record, paths) if record else None
+    target = method.version_of(tool, version) if version else tool.pin
+    if now and not version and target in (None, now):
+        plan.version = now
         if installed.source == "broken":
             plan.action, plan.note = "relink", "puts its links back"
         else:
-            plan.note = f"{record.version} is already installed"
+            plan.note = f"{now} is already installed"
         return
     tag = None
     if not target:
         if not latest.version:
             raise DotError(f"can't find the latest version: {latest.error or 'it has not been checked'}")
         target, tag = latest.version, latest.tag
-    releases.check_version(target)
-    plan.asset = releases.find_asset(tool, target, tag)
-    plan.action, plan.version, plan.old_version = "install", target, record.version if record else None
+    plan.step = method.prepare(tool, target, tag, record, paths)
+    plan.action, plan.version, plan.note = "install", target, plan.step.detail
+    plan.old_version = now or (record.version if record else None)
 
 
 def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None:
-    tool = plan.tool
+    tool, method = plan.tool, METHODS[plan.tool.method]
     if plan.action == "install":
-        releases.install(tool, plan.version, plan.asset, paths)
-        record = state.tools.setdefault(tool.name, ToolRecord(tool.method, plan.version))
-        record.version = plan.version
-    record, owners = state.tools[tool.name], state.owners()
-    links = []
-    for link in releases.all_links(tool, paths):
-        if owners.get(link.path, f"tool {tool.name}") == f"tool {tool.name}":
+        plan.version = method.install(tool, plan.step, backups, paths)
+    record = state.tools.setdefault(tool.name, method.record(tool, plan.version))
+    record.version = plan.version
+    links, owners, me = [], state.owners(), f"tool {tool.name}"
+    for link in method.all_links(tool, paths):
+        if owners.get(link.path, me) == me:
             links.append(link)
         else:  # only man pages and completions get here: plan_installs checked the commands
             warn(f"left {paths.tilde(link.path)} alone: it belongs to {owners[link.path]}")
@@ -195,7 +182,7 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
         apply_links(links, record.links, backups, paths)
     finally:  # what did get installed and linked is remembered, even if the rest failed
         save_state(state, paths)
-    if plan.action == "install" and (problem := releases.problem_running(tool, paths)):
+    if plan.action == "install" and (problem := method.problem_running(tool, paths)):
         warn(f"{tool.name} is installed but doesn't run: {problem}")
 
 
@@ -206,10 +193,7 @@ def uninstall(name: str, state: State, paths: Paths) -> None:
         for link in list(record.links):
             remove_link(link, paths)
             record.links.remove(link)
-        folder = releases.folder_of(name, paths)
-        if folder.exists():
-            shutil.rmtree(folder)
+        METHODS[record.method].remove(name, record, paths)
         del state.tools[name]
     finally:
         save_state(state, paths)
-    say(f"uninstalled {name}")

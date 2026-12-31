@@ -1,4 +1,4 @@
-"""GitHub releases: picking the right file, unpacking it, and the links into it.
+"""Downloaded releases: picking the right file, unpacking it, and the links into it.
 
   ~/.local/share/dot/NAME/VERSION/   an unpacked release, kept whole
   ~/.local/share/dot/NAME/current    a link to the version in use
@@ -18,16 +18,17 @@ import tarfile
 import tempfile
 import zipfile
 import zlib
-from dataclasses import dataclass
 from pathlib import Path
 
 from dot import net, system
 from dot.catalog import Tool
 from dot.errors import DotError
 from dot.links import Link
+from dot.methods.base import Asset, Method, Step, folder_of
 from dot.output import say, warn
 from dot.paths import Paths
-from dot.versions import tags_for
+from dot.state import ToolRecord
+from dot.versions import tags_for, version_of
 
 KEEP = 2  # versions on disk: the one in use and the one before
 TAR = (".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz")
@@ -35,16 +36,6 @@ NOT_BUILDS = (
     *(".sha256", ".sha256sum", ".sha512", ".sig", ".asc", ".pem", ".sbom", ".json", ".jsonl", ".txt", ".md"),
     *(".deb", ".rpm", ".apk", ".msi", ".exe", ".dmg", ".pkg", ".appimage", ".zsync"),
 )
-
-
-@dataclass(frozen=True)
-class Asset:
-    """One file of a release."""
-
-    name: str
-    url: str
-    sha256: str | None
-    size: int | None
 
 
 def kind_of(name: str) -> str | None:
@@ -57,8 +48,57 @@ def kind_of(name: str) -> str | None:
     return next((kind for kind in ("zip", "gz") if name.endswith("." + kind)), "raw")
 
 
-def find_asset(tool: Tool, version: str, tag: str | None = None) -> Asset:
-    """The file to download for this machine, from the release with this tag or version."""
+class Release(Method):
+    """Any method that downloads and unpacks a release."""
+
+    def find_asset(self, tool: Tool, version: str, tag: str | None) -> Asset:
+        """The file to download for this machine."""
+        raise NotImplementedError
+
+    def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
+        return record.version if is_complete(tool, record.version, paths) else None
+
+    def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
+        check_version(version)
+        asset = self.find_asset(tool, version, latest)
+        size = f", {asset.size / 1e6:.1f} MB" if asset.size else ""
+        warning = "" if asset.sha256 else ", no checksum to check it against"
+        return Step(version, f"{asset.name}{size}{warning}", asset=asset)
+
+    def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
+        download_and_unpack(tool, step.version, step.asset, paths)
+        return step.version
+
+    def command_links(self, tool: Tool, paths: Paths) -> list[Link]:
+        current = folder_of(tool.name, paths) / "current"
+        return [Link(paths.bin / name, current / file) for name, file in tool.bins.items()]
+
+    def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
+        """Commands, man pages and completions of the version in use."""
+        return self.command_links(tool, paths) + _extra_links(tool, paths)
+
+    def problem_running(self, tool: Tool, paths: Paths) -> str | None:
+        """Run the new program once, so a missing library shows up now and not later."""
+        command = _own_command(tool, folder_of(tool.name, paths) / "current", tool.version_command)
+        worked, _, error = system.try_run(command, timeout=30)
+        return None if worked else error.splitlines()[0]
+
+
+class GitHubRelease(Release):
+    def source(self, tool: Tool) -> str:
+        return f"github:{tool.repo}"
+
+    def fetch_latest(self, tool: Tool) -> str:
+        return net.latest_tag(tool.repo)
+
+    def version_of(self, tool: Tool, tag: str) -> str:
+        return version_of(tool, tag)
+
+    def find_asset(self, tool: Tool, version: str, tag: str | None) -> Asset:
+        return _github_asset(tool, version, tag)
+
+
+def _github_asset(tool: Tool, version: str, tag: str | None = None) -> Asset:
     for candidate in [tag] if tag else tags_for(tool, version):
         assets = net.release_assets(tool.repo, candidate)
         if assets is not None:
@@ -86,10 +126,6 @@ def _choose(tool: Tool, version: str, assets: list[dict]) -> Asset:
 # --- on disk ----------------------------------------------------------------------
 
 
-def folder_of(name: str, paths: Paths) -> Path:
-    return paths.tools / name
-
-
 def check_version(version: str) -> None:
     if not re.fullmatch(r"\w[\w.+-]*", version):
         raise DotError(f'"{version}" can\'t be used as a version (if its tags have a prefix, set tag_prefix)')
@@ -106,7 +142,7 @@ def is_complete(tool: Tool, version: str, paths: Paths) -> bool:
     )
 
 
-def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
+def download_and_unpack(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
     """Download, check and unpack a release in a temporary folder, then switch to it."""
     check_version(version)
     folder = folder_of(tool.name, paths)
@@ -209,15 +245,9 @@ def _write_completions(tool: Tool, files: Path) -> None:
         (files / ".dot" / _completion_name(shell, tool)).write_text(out)
 
 
-def bin_links(tool: Tool, paths: Paths) -> list[Link]:
-    current = folder_of(tool.name, paths) / "current"
-    return [Link(paths.bin / name, current / file) for name, file in tool.bins.items()]
-
-
-def all_links(tool: Tool, paths: Paths) -> list[Link]:
-    """The links for the version in use: commands, man pages and completions."""
-    current = folder_of(tool.name, paths) / "current"
-    links = bin_links(tool, paths)
+def _extra_links(tool: Tool, paths: Paths) -> list[Link]:
+    """Man pages and completions."""
+    current, links = folder_of(tool.name, paths) / "current", []
     for pattern in tool.man:
         for page in sorted(current.glob(pattern)):
             if section := re.fullmatch(r".+\.(\d)\w*(\.gz)?", page.name):
@@ -230,10 +260,3 @@ def all_links(tool: Tool, paths: Paths) -> list[Link]:
         elif isinstance(source, str):
             warn(f"{tool.name} has no {shell} completions: {source} isn't in the release")
     return links
-
-
-def problem_running(tool: Tool, paths: Paths) -> str | None:
-    """Run the new program once, so a missing library shows up now and not later."""
-    command = _own_command(tool, folder_of(tool.name, paths) / "current", tool.version_command)
-    worked, _, error = system.try_run(command, timeout=30)
-    return None if worked else error.splitlines()[0]

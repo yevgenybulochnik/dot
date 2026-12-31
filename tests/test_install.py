@@ -4,7 +4,8 @@ import os
 import pytest
 from fake_github import program, tar, zipped
 
-from dot import releases, system
+from dot import system
+from dot.methods.base import folder_of
 
 DEMO = """
 [tool.demo]
@@ -252,7 +253,7 @@ def test_links_that_fail_can_still_be_undone(ready, home):
 
 
 def test_leftovers_of_a_killed_run_are_removed(ready, home, paths):
-    leftover = releases.folder_of("demo", paths) / ".new-old"
+    leftover = folder_of("demo", paths) / ".new-old"
     leftover.mkdir(parents=True)
     ready("install", "demo", "--yes")
     assert not leftover.exists()
