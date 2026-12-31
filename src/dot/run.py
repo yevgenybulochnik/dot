@@ -25,6 +25,7 @@ class Plans:
     configs: list[LinkPlan] = field(default_factory=list)
     remember: bool = False  # add what was asked for to this machine's profile, for dot sync
     nothing: str = ""  # what to say when there's nothing to change
+    strict: bool = False  # tools were asked for by name, so it's a failure if dot can't install one
 
     @property
     def has_changes(self) -> bool:
@@ -93,7 +94,10 @@ def carry_out_and_report(
         say(paint(f"Not linked: {', '.join(result.failed_configs)}", RED))
     if plans.nothing and not plans.has_changes:
         say(plans.nothing)
-    return 1 if result.failed_tools or result.failed_configs else 0
+    skipped = [plan.tool.name for plan in plans.tools if plan.action == "skip" and plan.asked and plans.strict]
+    if skipped:
+        say(paint(f"Not installed: {', '.join(skipped)}", RED))
+    return 1 if result.failed_tools or result.failed_configs or skipped else 0
 
 
 # --- the plan ---------------------------------------------------------------------

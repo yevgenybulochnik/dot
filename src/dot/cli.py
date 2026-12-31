@@ -12,7 +12,7 @@ from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
 from dot.configs import config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.latest import latest_versions
-from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, since, warn
+from dot.output import BOLD, DIM, GREEN, paint, plural, print_table, say, since, warn
 from dot.paths import Paths
 from dot.remove import carry_out_removal, show_removal
 from dot.run import confirm, run_plans
@@ -168,10 +168,8 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
         check_tools(requested, session.catalog)
         plans = planning.install(requested, session, deps=not args.no_deps)
-        code = run_plans(plans, session, args.yes)
-    if skipped := [plan.tool.name for plan in plans.tools if plan.action == "skip" and plan.asked and not args.all]:
-        say(paint(f"Not installed: {', '.join(skipped)}", RED))
-    return 1 if skipped else code
+        plans.strict = not args.all
+        return run_plans(plans, session, args.yes)
 
 
 def cmd_upgrade(args: argparse.Namespace, paths: Paths) -> int:
