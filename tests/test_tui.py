@@ -1,7 +1,9 @@
 """The interface, driven with real key presses in a terminal that isn't there."""
 
 import asyncio
+import io
 import threading
+from contextlib import contextmanager, redirect_stdout
 
 import pytest
 from fake_github import DEMO, demo, run
@@ -45,9 +47,9 @@ class Screen:
         await self.until(lambda: isinstance(self.app.screen, ReviewScreen), "the review")
         return str(self.app.screen.query_one("#review Static", Static).content)
 
-    async def go(self) -> str:
+    async def go(self, key: str = "enter") -> str:
         """Go ahead, and return the log once it's finished."""
-        await self.pilot.press("enter")
+        await self.pilot.press(key)
         await self.until(lambda: isinstance(self.app.screen, RunScreen) and self.app.screen.finished, "the run")
         return self.log()
 
@@ -61,6 +63,12 @@ class Screen:
     def rows(self, table: str = "") -> dict[str, str]:
         found = self.app.screen.query_one(f"#{table or self.main.tab}", DataTable)
         return {key.value: " | ".join(map(str, found.get_row(key))) for key in found.rows}
+
+    @property
+    def keys(self) -> dict[str, str]:
+        """What the footer says this screen's own keys do."""
+        active = self.app.screen.active_bindings.values()
+        return {a.binding.key: a.binding.description for a in active if a.node is self.app.screen and a.binding.show}
 
     @property
     def detail(self) -> str:
@@ -358,3 +366,48 @@ def test_problems_are_reported_before_it_opens(dot, paths):
     dot.toml("[tool.demo")
     with pytest.raises(DotError, match=r"dot\.toml"):
         run_tui(paths)
+
+
+# --- system packages --------------------------------------------------------------
+
+
+@pytest.fixture
+def terminal(monkeypatch) -> list[str]:
+    """What was shown on the terminal while the interface was out of the way."""
+    shown: list[str] = []
+
+    @contextmanager
+    def suspend(self):
+        with redirect_stdout(io.StringIO()) as out:
+            yield
+        shown.append(out.getvalue())
+
+    monkeypatch.setattr(DotApp, "suspend", suspend)
+    return shown
+
+
+def test_going_ahead_without_system_packages(apt, tui, home, terminal):
+    async def steps(s: Screen) -> None:
+        text = await s.review("i")
+        assert "install  demo 1.1" in text and "System packages (needs sudo)\n  sudo apt install extra" in text
+        assert s.keys["enter"] == "Go ahead without them" and s.keys["S"] == "Go ahead with them"
+        assert "To install the system packages, run:\n  sudo apt install extra" in await s.go()
+
+    tui(steps)
+    assert terminal == [] and not (home / "ran").exists() and run(home) == "demo 1.1"
+
+
+def test_system_packages_first(apt, tui, home, terminal):
+    async def steps(s: Screen) -> None:
+        await s.review("i")
+        log = await s.go("S")  # straight on to the rest, as that was in the review too
+        assert "installing demo 1.1" in log and "To install the system packages" not in log
+        assert list(s.rows("progress")) == ["tool demo"]
+        await s.back()
+        assert "✓ latest" in s.rows()["demo"] and "system" in s.rows()["extra"]
+        await s.review("x")
+        assert "S" not in s.keys and s.keys["enter"] == "Go ahead"
+
+    tui(steps)
+    assert terminal == ["$ sudo apt install extra\n  done\n\n"]
+    assert (home / "ran").read_text() == "sudo apt install extra\n"
