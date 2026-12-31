@@ -260,3 +260,4 @@ def test_uv_and_system_tools_dot_did_not_install(uv):
     out = uv("upgrade", "lint", "sh")
     assert "installed with uv: dot install lint to manage it here" in out and "not installed by dot" in out
     assert "dot didn't install it" in uv("rollback", "sh", code=1)
+    assert "not installed by dot: sh" in uv("hold", "sh", code=1)

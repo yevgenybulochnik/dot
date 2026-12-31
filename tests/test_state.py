@@ -19,7 +19,7 @@ def test_unreadable_state_is_never_saved_over(dot, paths, text):
     assert not (paths.home / ".zshrc").is_symlink()
 
 
-@pytest.mark.parametrize("text", ["configs = [", "configs = 1\n", 'dotfile = "~/dotfiles"\n'])
+@pytest.mark.parametrize("text", ["configs = [", "configs = 1\n", 'dotfile = "~/dotfiles"\n', 'hold = ["demo"]\n'])
 def test_unreadable_profile_is_never_saved_over(dot, paths, monkeypatch, text):
     paths.profile.write_text(text)
     monkeypatch.setenv("DOT_DIR", str(dot.folder))

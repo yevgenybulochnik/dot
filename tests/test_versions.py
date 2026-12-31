@@ -1,4 +1,4 @@
-"""Changing versions over time: upgrade and rollback."""
+"""Changing versions over time: upgrade, rollback and hold."""
 
 import pytest
 from fake_github import DEMO, demo, row, run
@@ -64,10 +64,25 @@ def test_rollback_downloads_a_version_that_is_gone(ready, home, github, paths):
     assert run(home) == "demo 1.0"
 
 
+def test_hold_and_unhold(ready, home, github, paths):
+    assert "not installed by dot: demo" in ready("hold", "demo", code=1)
+    ready("install", "demo", "--yes")
+    assert "Held: demo 1.1" in ready("hold", "demo")
+    github.release("me/demo", "v1.2", demo("1.2"))
+    ready("upgrade", "--all", "--yes")
+    assert run(home) == "demo 1.1"
+    assert "Held: nothing" in ready("unhold", "demo")
+    ready("upgrade", "--all", "--yes")
+    assert run(home) == "demo 1.2"
+    ready("hold", "demo")
+    ready("uninstall", "demo", "--yes")
+    assert "hold = {}" in paths.profile.read_text()
+
+
 SYNC = DEMO + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'
 
 
-@pytest.mark.parametrize("command", ["upgrade", "rollback", "install", "uninstall"])
+@pytest.mark.parametrize("command", ["upgrade", "rollback", "install", "uninstall", "hold"])
 def test_a_config_is_not_a_tool(ready, command):
     ready.toml(SYNC)
     ready(command, "zsh", code=0 if command == "uninstall" else 1)
