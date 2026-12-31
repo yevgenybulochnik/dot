@@ -8,6 +8,7 @@ from contextlib import contextmanager, redirect_stdout
 
 import pytest
 from fake_github import DEMO, demo, run
+from rich.color import ColorSystem
 from textual.widgets import DataTable, RichLog, Static
 
 from dot import cli, net
@@ -346,6 +347,23 @@ def test_moving_around(dot, tui, github):
         assert s.main.query("HelpPanel")
         await s.press("question_mark")
         assert not s.main.query("HelpPanel")
+
+    tui(steps)
+
+
+def test_colors(ready, tui):
+    def shown(color, colors: ColorSystem) -> str:
+        """How it looks in a terminal with this many colors."""
+        return color.rich_color.downgrade(colors).get_truecolor().hex
+
+    async def steps(s: Screen) -> None:
+        table = s.main.table()
+        behind = s.main.styles.background
+        assert behind.brightness < 0.06 and behind.b > behind.r  # dark, and blue rather than grey
+        current = table.get_component_styles("datatable--cursor").background
+        for colors in (ColorSystem.TRUECOLOR, ColorSystem.EIGHT_BIT, ColorSystem.STANDARD):
+            assert shown(current, colors) != shown(behind, colors), colors  # the current row always stands out
+        assert s.app.ansi_theme.ansi_colors[2] == (0x9E, 0xCE, 0x6A)  # so "green" goes with the rest
 
     tui(steps)
 
