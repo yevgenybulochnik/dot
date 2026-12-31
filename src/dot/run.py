@@ -120,37 +120,39 @@ def carry_out_plans(plans: Plans, session: Session) -> Result:
         failed_tools=[plan.tool.name for plan in plans.tools if plan.action == "error"],
         failed_configs=[plan.config.name for plan in plans.configs if plan.error],
     )
-    for plan in plans.tools:
-        if not plan.changes:
-            continue
-        to = "to " if plan.action == "rollback" else ""
-        say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {to}{plan.version}", BOLD))
-        try:
-            carry_out(plan, state, backups, paths)
-        except (DotError, OSError) as e:
-            result.failed_tools.append(plan.tool.name)
-            say(f"  {paint('failed', RED)}: {e}")
-            continue
-        result.tools.append(plan)
-        _update_hold(plan, session)
-        say(f"  {paint('done', GREEN)}")
-    for plan in plans.configs:
-        if plan.error:
-            continue
-        was_done = plan.is_done
-        try:
-            link_config(plan, session.catalog, state, backups, paths)
-        except (DotError, OSError) as e:
-            result.failed_configs.append(plan.config.name)
-            say(f"{paint('failed', RED)} {plan.config.name}: {e}")
-            continue
-        result.configs.append(plan)
-        say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
-    if plans.remember:
-        asked = [plan.tool.name for plan in plans.tools if plan.asked]
-        profile.tools += [name for name in asked if name in state.tools and name not in result.failed_tools]
-        profile.configs += [plan.config.name for plan in result.configs]
-    save_profile(profile, paths)
+    try:
+        for plan in plans.tools:
+            if not plan.changes:
+                continue
+            to = "to " if plan.action == "rollback" else ""
+            say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {to}{plan.version}", BOLD))
+            try:
+                carry_out(plan, state, backups, paths)
+            except (DotError, OSError) as e:
+                result.failed_tools.append(plan.tool.name)
+                say(f"  {paint('failed', RED)}: {e}")
+                continue
+            result.tools.append(plan)
+            _update_hold(plan, session)
+            say(f"  {paint('done', GREEN)}")
+        for plan in plans.configs:
+            if plan.error:
+                continue
+            was_done = plan.is_done
+            try:
+                link_config(plan, session.catalog, state, backups, paths)
+            except (DotError, OSError) as e:
+                result.failed_configs.append(plan.config.name)
+                say(f"{paint('failed', RED)} {plan.config.name}: {e}")
+                continue
+            result.configs.append(plan)
+            say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
+    finally:  # also when it's interrupted: what got done stays in the profile
+        if plans.remember:
+            asked = [plan.tool.name for plan in plans.tools if plan.asked]
+            profile.tools += [name for name in asked if name in state.tools and name not in result.failed_tools]
+            profile.configs += [plan.config.name for plan in result.configs]
+        save_profile(profile, paths)
     return result
 
 
