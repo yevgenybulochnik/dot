@@ -21,6 +21,8 @@ def home(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(net, "GITHUB_API", "http://127.0.0.1:9")
     monkeypatch.setattr(system, "OS", "linux")
     monkeypatch.setattr(system, "ARCH", "x86_64")
+    monkeypatch.setattr(net, "PYPI", "http://127.0.0.1:9")
+    monkeypatch.setattr(net, "GO", "http://127.0.0.1:9")
     net.github_token.cache_clear()
     return home
 
@@ -69,6 +71,8 @@ def github(monkeypatch):
     github = FakeGitHub()
     monkeypatch.setattr(net, "GITHUB", github.url)
     monkeypatch.setattr(net, "GITHUB_API", f"{github.url}/api")
+    monkeypatch.setattr(net, "PYPI", github.url)
+    monkeypatch.setattr(net, "GO", github.url)
     monkeypatch.setenv("GH_TOKEN", "secret")
     yield github
     github.server.shutdown()

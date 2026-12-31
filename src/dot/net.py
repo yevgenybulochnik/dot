@@ -19,6 +19,8 @@ from dot.system import try_run
 
 GITHUB = "https://github.com"
 GITHUB_API = "https://api.github.com"
+PYPI = "https://pypi.org"
+GO = "https://go.dev"
 TIMEOUT = 30
 
 
