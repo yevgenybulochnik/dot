@@ -1,4 +1,4 @@
-"""A small GitHub on localhost: releases/latest, the releases API and downloads."""
+"""A small GitHub on localhost: releases/latest, the releases API and downloads. It's also PyPI."""
 
 import hashlib
 import io
@@ -37,6 +37,7 @@ class FakeGitHub:
     def __init__(self):
         self.releases: dict[tuple[str, str], dict[str, bytes]] = {}  # (repo, tag) -> file name -> contents
         self.latest: dict[str, str] = {}
+        self.pypi: dict[str, str] = {}  # package -> latest version
         self.digests = True
         self.corrupt = False  # serve files that don't match their checksum
         self.moved = False  # redirect API requests, as GitHub does for a renamed repo
@@ -70,6 +71,11 @@ class FakeGitHub:
 
     def answer(self, path: str) -> tuple[int, dict[str, str], bytes]:
         parts = path.strip("/").split("/")
+        if parts[0] == "pypi":
+            found = parts[1] in self.pypi
+            return (
+                (200, {}, json.dumps({"info": {"version": self.pypi[parts[1]]}}).encode()) if found else (404, {}, b"")
+            )
         if parts[0] == "api" and self.moved:
             return 301, {"Location": path.replace("/api/", "/moved/")}, b""
         if parts[0] in ("api", "moved"):
