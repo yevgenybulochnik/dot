@@ -1,6 +1,7 @@
 """The versions each tool has had, to pick one to install. The lists are saved, as they're long and seldom change."""
 
 import json
+import re
 import time
 from dataclasses import dataclass
 
@@ -34,9 +35,11 @@ def history(tool: Tool, session: Session, refresh: bool = False) -> History:
     installed = detect_all([tool], session.state, paths)[tool.name].version
     latest = latest_versions([tool], paths, refresh=refresh).get(tool.name)
     tags, checked, error = _tags(tool, latest, paths, refresh)
+    named = _name_in(latest.version) if latest and latest.version else ""
     releases = []
     for tag, date in tags:
-        if not (version := method.listed_version(tool, tag)):
+        version = method.version_of(tool, tag)
+        if _name_in(version) != named or not tag.startswith(tool.tag_prefix):
             continue
         marks = {
             "installed": version == installed,
@@ -47,6 +50,12 @@ def history(tool: Tool, session: Session, refresh: bool = False) -> History:
         status = ", ".join(mark for mark, applies in marks.items() if applies)
         releases.append(Release(version, date, f"✓ {status}" if marks["installed"] else status))
     return History(releases, checked, error)
+
+
+def _name_in(version: str) -> str:
+    """What comes before the number. Another one than the latest version has is a different program's release, or a tag
+    like "stable" that keeps moving."""
+    return re.match(r"\D*", version)[0]
 
 
 def _tags(tool: Tool, latest: Latest | None, paths: Paths, refresh: bool) -> tuple[list[list[str]], float, str]:

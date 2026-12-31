@@ -63,10 +63,6 @@ class Method:
         """The tag of every release, newest first, and the day it came out, if that's known."""
         raise DotError(f"{tool.name} comes from your package manager, so dot can't choose its version")
 
-    def listed_version(self, tool: Tool, tag: str) -> str | None:
-        """The version in a tag, or None if it isn't one to choose, like a "stable" that keeps moving."""
-        return self.version_of(tool, tag) if re.search(r"\d", tag) else None
-
     def is_on_disk(self, tool: Tool, version: str, paths: Paths) -> bool:
         """Whether dot can switch to this version without downloading it."""
         return False
