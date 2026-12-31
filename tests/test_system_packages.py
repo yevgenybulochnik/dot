@@ -79,3 +79,22 @@ def test_root_needs_no_sudo(apt, home, monkeypatch):
     assert "✗ missing  apt install extra" in apt("status")
     out = apt("install", "extra", "--system", "--yes")
     assert out.startswith("System packages\n  apt install -y extra\n")
+
+
+def test_sync_gets_what_tools_and_configs_need(apt, home, paths):
+    toml = (apt.folder / "dot.toml").read_text()
+    apt.toml(
+        toml + '[tool.shell]\nmethod = "system"\napt = "shell"\n'
+        '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["shell"]\n'
+    )
+    paths.profile.write_text('dotfiles = "~/dotfiles"\nconfigs = ["zsh"]\ntools = ["demo"]\n')
+    out = apt("sync", "--system", "--yes")
+    assert (home / "ran").read_text() == "sudo apt install -y extra shell\n"
+    assert out.index("$ sudo") < out.index("installing demo") < out.index("linked zsh")
+    assert "Everything is in place: 1 tool and 1 config." in apt("sync", "--system")
+
+    (home / "fake/shell").unlink()  # its config is still linked
+    out = apt("sync")
+    assert out == "To install the system packages, run:\n  sudo apt install shell\n"
+    apt("sync", "--system", "--yes")
+    assert (home / "fake/shell").exists()
