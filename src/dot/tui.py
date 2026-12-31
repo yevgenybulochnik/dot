@@ -31,7 +31,7 @@ from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
 from dot.remove import carry_out_removal, show_removal
 from dot.run import Plans, Progress, carry_out_and_report, show_plans
-from dot.session import Session, open_session
+from dot.session import Session, left_behind, open_session
 from dot.state import locked, set_holds
 from dot.tools import detect_all, tool_note, tool_status
 
@@ -325,6 +325,7 @@ class MainScreen(Screen[None]):
         self.selected: dict[str, set[str]] = {"tools": set(), "configs": set()}
         self.only: str | None = None  # the tools tab can show just the upgrades, or what's missing
         self.changing = False
+        self.warned: set[str] = set()
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -361,6 +362,9 @@ class MainScreen(Screen[None]):
             self.notify(str(e), title="Can't read what's here", severity="error", timeout=15)
             return
         self.overview = overview
+        if new := [message for message in left_behind(overview.session) if message not in self.warned]:
+            self.warned |= set(new)
+            self.notify("\n".join(new), severity="warning", timeout=15)
         for tab, known in (("tools", overview.installed), ("configs", overview.configs)):
             self.selected[tab] &= set(known)
         tools = [overview.session.catalog.tools[name] for name in overview.latest]
@@ -451,8 +455,13 @@ class MainScreen(Screen[None]):
             for label, value in self.tool_detail(name) if tools else self.config_detail(name):
                 text.append(f"\n{label:<9}", style="dim")
                 text.append(value)
-        elif self.overview and self.only and self.tab == "tools":
-            text = Text({"upgrades": "Nothing to upgrade.", "missing": "Nothing is missing."}[self.only])
+        elif self.overview:
+            none = {"upgrades": "Nothing to upgrade.", "missing": "Nothing is missing."}
+            text = Text(
+                none.get(self.only, f"dot.toml has no {self.tab} yet.")
+                if self.tab == "tools"
+                else "dot.toml has no configs yet."
+            )
         self.query_one("#detail-text", Static).update(text)
         self.query_one("#detail").scroll_home(animate=False)
 
