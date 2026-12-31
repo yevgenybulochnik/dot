@@ -8,5 +8,7 @@ services:
         RUN echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu
         USER ubuntu
         WORKDIR /home/ubuntu
+    environment:
+      - COLORTERM  # your terminal's, or dot only has 16 colors to work with
     volumes:
       - .:/home/ubuntu/dot:ro
