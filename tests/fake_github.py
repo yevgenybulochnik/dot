@@ -97,3 +97,6 @@ class FakeGitHub:
         if repo not in self.latest:
             return 404, {}, b""
         return 302, {"Location": f"{self.url}/{repo}/releases/tag/{self.latest[repo]}"}, b""
+
+    def asked(self, start: str) -> int:
+        return sum(path.startswith(start) for path, _ in self.requests)

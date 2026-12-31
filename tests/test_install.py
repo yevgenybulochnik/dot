@@ -4,7 +4,7 @@ import os
 import pytest
 from fake_github import program, tar, zipped
 
-from dot import system
+from dot import releases, system
 
 DEMO = """
 [tool.demo]
@@ -133,6 +133,19 @@ def test_a_bad_download_changes_nothing(ready, home, github):
     assert "no checksum to check it against" in out and "couldn't be checked" in out
 
 
+def test_damage_is_noticed_and_repaired(ready, home, github):
+    ready("install", "demo", "--yes")
+    (home / ".local/bin/demo").unlink()
+    assert "its links are missing" in row(ready, "demo")
+    downloads = github.asked("/storage")
+    ready("install", "demo")
+    assert run(home) == "demo 1.1" and github.asked("/storage") == downloads
+    (home / ".local/share/dot/demo/1.1/demo").unlink()
+    assert "files are missing" in row(ready, "demo")
+    ready("install", "demo", "--yes")
+    assert run(home) == "demo 1.1"
+
+
 def test_uninstall_works_without_the_catalog(ready, home):
     ready("install", "demo", "--yes")
     ready.toml("")
@@ -229,3 +242,10 @@ def test_links_that_fail_can_still_be_undone(ready, home):
     assert "failed" in ready("install", "demo", "--yes", code=1)
     ready("uninstall", "demo", "--yes")
     assert not os.path.lexists(home / ".local/bin/demo")
+
+
+def test_leftovers_of_a_killed_run_are_removed(ready, home, paths):
+    leftover = releases.folder_of("demo", paths) / ".new-old"
+    leftover.mkdir(parents=True)
+    ready("install", "demo", "--yes")
+    assert not leftover.exists()
