@@ -30,3 +30,15 @@ def test_dot_dir_wins_and_the_current_folder_does_not_matter(dot, home, monkeypa
 
 def test_no_command_shows_status(dot):
     assert dot() == dot("status")
+
+
+def test_empty_catalog_and_wrong_names(dot):
+    assert "no such config: nope (dot list shows them)" in dot("link", "nope", code=1)
+    assert "name the configs" in dot("link", code=1)
+    assert "nope: not linked by dot" in dot("unlink", "nope")
+    dot.toml("[tool.fzf]\n")
+    assert "fzf" in dot("list")
+    assert "0 configs" in dot("status")
+    assert "fzf is a tool" in dot("link", "fzf", code=1)
+    dot.toml("")
+    dot("list")
