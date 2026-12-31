@@ -115,14 +115,14 @@ class Change:
     lines: list[str] = field(default_factory=list)  # what the commands would print before asking
 
 
-def as_change(title: str, plans: Plans, session: Session) -> Change:
+def as_change(title: str, plans: Plans, session: Session, not_done: str = "Not installed") -> Change:
     if plans.tools or plans.configs:
         show_plans(plans, session.paths)
         say()
     if not plans.has_changes:  # nothing to ask, but there may be system packages to install, or a problem
-        carry_out_and_report(plans, session)
+        carry_out_and_report(plans, session, not_done)
     rows = [("tool", plan.tool.name, plan.action) for plan in plans.tools if plan.changes]
-    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, progress=progress))
+    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress))
 
 
 # --- vim keys, on top of the arrow and page keys Textual already has ----------------
@@ -267,6 +267,7 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("space", "toggle", "Select"),
         Binding("i", "install", "Install/upgrade"),
+        Binding("b", "rollback", "Roll back"),
         Binding("U,shift+u", "select_upgrades", "Select upgrades"),
         Binding("u", "show_only('upgrades')", "Upgrades"),
         Binding("m", "show_only('missing')", "Missing"),
@@ -384,6 +385,9 @@ class MainScreen(Screen[None]):
         rows: list[tuple[str, str | Text]] = [("status", SOURCES[installed.source])]
         if note:
             rows.append(("note", Text(note, style="yellow")))
+        record = session.state.tools.get(name)
+        if record and record.previous and not tool.pin and not tool.url:
+            rows.append(("before", f"{record.previous}: b goes back to it"))
         if tool.bins and (exe := shutil.which(tool.command)):
             rows.append(("runs", self.paths.tilde(exe)))
         if tool.requires:
@@ -433,6 +437,10 @@ class MainScreen(Screen[None]):
     def action_install(self) -> None:
         if names := self.chosen():
             self.change(lambda s: as_change("Install/upgrade", planning.install_or_upgrade(names, s), s))
+
+    def action_rollback(self) -> None:
+        if names := self.chosen():
+            self.change(lambda s: as_change("Roll back", planning.rollback(names, s), s, "Not rolled back"))
 
     @work(group="change")
     async def change(self, plan: Callable[[Session], Change]) -> None:
