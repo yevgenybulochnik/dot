@@ -242,7 +242,8 @@ SYSTEM_HELP = "also install the system packages these need, with apt (uses sudo)
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dot",
-        description="Install the tools your dotfiles use and link their configs, per user, with no sudo.",
+        description="Install the tools your dotfiles use and link their configs, per user. "
+        "It never uses sudo without --system.",
         epilog="Without a command, dot opens an interface for your tools and configs.",
     )
     commands = parser.add_subparsers(metavar="COMMAND")

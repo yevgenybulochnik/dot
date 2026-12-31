@@ -1,6 +1,6 @@
 # dot
 
-Install the tools my dotfiles use and link their configs, per user, with no sudo.
+Install the tools my dotfiles use and link their configs, per user. It never uses sudo unless you tell it to.
 
 ## Use
 
@@ -15,6 +15,7 @@ dot outdated           # installed tools with a newer version
 dot upgrade --all      # or the tools you name
 dot rollback nvim      # back to the version before, held there until dot unhold nvim
 dot sync               # install and link what this machine uses, and repair it
+dot sync --system      # the same, plus the system packages it needs, with sudo
 dot unlink nvim
 dot uninstall nvim
 ```
@@ -45,6 +46,8 @@ dot uninstall nvim
 
 While it's installing, `escape` stops after the current tool.
 
+If something needs system packages, `S` in the review installs them first. The interface makes way for the terminal, so `sudo` can ask for your password there, and comes back when `apt` or `brew` is done. `enter` goes ahead without them.
+
 ### Tools
 
 A tool's `method` in `dot.toml` says where it comes from:
@@ -55,7 +58,7 @@ A tool's `method` in `dot.toml` says where it comes from:
 | `download` | The same, from the project's own site. Go is the only one so far: `source = "go"` |
 | `uv-tool` | Runs `uv tool install`. A tool uv already has isn't installed again |
 | `git` | Clones a repository and runs its `setup`. A checkout in one of its `elsewhere` folders is left alone |
-| `system` | Shows the `apt` or `brew` command to run, since that needs sudo |
+| `system` | Shows the `apt` or `brew` command to run, or runs it with `--system` |
 
 Releases are kept whole in `~/.local/share/dot/NAME/VERSION`, with links to their commands in `~/.local/bin`, plus their man pages and shell completions. The version before the current one stays on disk. Git checkouts are in `~/.local/share/dot/NAME`.
 
@@ -65,13 +68,22 @@ Releases are kept whole in `~/.local/share/dot/NAME/VERSION`, with links to thei
 - **Requests:** GitHub allows 60 an hour without a login. dot uses the token from `GITHUB_TOKEN` or `gh auth login` if there is one.
 - **zsh completions** need `fpath=(~/.local/share/zsh/site-functions $fpath)` in `.zshrc`, before `compinit`.
 
+### System packages
+
+Some tools need a package from the system, like the `libatomic1` that Node.js needs on Linux. dot shows the command for you to run. With `--system`, `dot install` and `dot sync` run it themselves:
+
+- **They go first**, so tools that need them work straight away. The plan shows the exact command before you agree to it.
+- **If it fails** or you press `ctrl+c`, dot stops there and hasn't changed anything itself. If `apt` can't find a package, run `sudo apt update` and try again.
+- **`--yes` alone never runs it.** `--system --yes` does, and `apt` doesn't ask either. With passwordless sudo, that sets up a machine with nobody watching.
+- **Uninstalling** is up to you, because other programs may use the package too.
+
 ### Versions
 
 - **`dot upgrade`** always checks for new versions first. It leaves held and pinned tools alone.
 - **`dot rollback`** goes back to the version a tool had before, without a download if it's still on disk. Run it again to go forward.
 - **Holds:** rolling back or installing an older version holds the tool there. `dot hold` does it by hand, and `dot unhold` lets it upgrade again.
 - **Pin or hold?** A `pin` is in `dot.toml`, so it applies on every machine. A hold is only for this one.
-- **`dot sync`** works from `~/.config/dot/profile.toml`, where dot keeps what you installed, linked and held on this machine. Copy that file to set up another one the same way: held tools get the version they're held at, and the rest get the latest. It never upgrades what's already there.
+- **`dot sync`** works from `~/.config/dot/profile.toml`, where dot keeps what you installed, linked and held on this machine. Copy that file to set up another one the same way: held tools get the version they're held at, and the rest get the latest. It never upgrades what's already there. Add `--system` for the system packages those tools and configs need; one that nothing in the profile needs isn't included.
 
 ### Coding agents
 
