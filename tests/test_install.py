@@ -57,6 +57,19 @@ def test_nothing_happens_without_a_yes(ready, home):
     assert not (home / ".local/share/dot").exists()
 
 
+def test_versions(ready, home, github):
+    ready("install", "demo@v1.0", "--yes")  # v1.0 and 1.0 are the same version
+    assert run(home) == "demo 1.0"
+    assert "demo 1.0 -> 1.1" in ready("install", "demo@1.1", "--yes")
+    assert run(home) == "demo 1.1"
+    github.release("me/demo", "v1.2", demo("1.2"))
+    ready("install", "demo@1.2", "--yes")
+    assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.1", "1.2", "current"]
+    assert "me/demo has no release 9" in ready("install", "demo@9", "--yes", code=1)
+    assert "can't be used as a version" in ready("install", "demo@../../x", "--yes", code=1)
+    assert run(home) == "demo 1.2"
+
+
 def test_a_program_already_there_is_put_back(ready, home):
     mine = home / ".local/bin/demo"
     mine.parent.mkdir(parents=True)
