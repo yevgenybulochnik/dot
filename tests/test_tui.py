@@ -260,12 +260,14 @@ def test_stopping_and_quitting_during_a_run(ready, tui, home, monkeypatch, paths
         await s.review("i")
         await s.press("enter")
         await s.until(started.is_set)
+        await s.press("ctrl+q")
+        still_running, messages, keys = s.app.is_running, s.messages, s.keys
         await s.press("q")
-        assert "Still working" in s.messages and s.app.is_running
-        await s.press("escape")
-        assert "stopping after this one" in s.app.screen.sub_title
+        title = s.app.screen.sub_title
         go_on.set()
-        await s.until(lambda: s.app.screen.finished)
+        await s.until(lambda: s.app.screen.finished)  # before any check, so a failure can't leave it hanging
+        assert still_running and "Still working. q stops after this one" in messages
+        assert keys["q"] == "Stop after this one" and "stopping after this one" in title
         assert "Stopped before: last" in s.log()
         assert "done" in s.rows("progress")["tool demo"] and "waiting" in s.rows("progress")["tool last"]
         await s.back()
@@ -275,6 +277,27 @@ def test_stopping_and_quitting_during_a_run(ready, tui, home, monkeypatch, paths
 
     tui(steps)
     assert run(home) == "demo 1.1" and load_profile(paths).tools == ["demo"]
+
+
+def test_q_goes_back_one_screen_at_a_time(ready, tui):
+    async def steps(s: Screen) -> None:
+        await s.review("i")
+        assert s.keys["q"] == "Back" and "escape" not in s.keys
+        await s.press("q")
+        await s.loaded()
+        await s.versions()
+        assert s.keys["q"] == "Back" and "escape" not in s.keys
+        await s.press("q")
+        assert s.app.screen is s.main and s.app.is_running
+        await s.review("i")
+        await s.go()
+        assert s.keys["q"] == "Back to the list"
+        await s.press("q")
+        await s.loaded()
+        await s.press("q")
+        await s.until(lambda: not s.app.is_running)
+
+    tui(steps)
 
 
 def test_a_failure_shows_and_the_rest_goes_on(ready, tui, home, github):
