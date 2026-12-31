@@ -113,6 +113,16 @@ def test_sync_sets_up_a_machine_from_its_profile(ready, home, paths):
     assert '"gone"' in paths.profile.read_text()  # it may only be missing from this branch of the dotfiles
 
 
+def test_sync_gives_a_new_machine_the_held_version(ready, home, paths):
+    ready.toml(SYNC)
+    paths.profile.write_text('dotfiles = "~/dotfiles"\ntools = ["demo"]\nhold = { demo = "1.0" }\n')
+    ready("sync", "--yes")
+    assert run(home) == "demo 1.0" and "held" in row(ready, "demo")
+    ready("unhold", "demo")
+    ready("upgrade", "demo", "--yes")
+    assert "Everything is in place" in ready("sync") and run(home) == "demo 1.1"
+
+
 def test_sync_repairs_and_then_has_nothing_to_do(ready, home, github):
     ready.toml(SYNC)
     ready("install", "demo", "--yes")
