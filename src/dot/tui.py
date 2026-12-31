@@ -1,4 +1,4 @@
-"""The interface that plain dot opens: a list of tools.
+"""The interface that plain dot opens: a tab for tools and one for configs.
 
 It makes the same plans as the commands and carries them out with the same code. Slow work runs in a thread beside it.
 """
@@ -22,6 +22,7 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane
 
 from dot import planning
+from dot.configs import ConfigStatus, config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
@@ -79,11 +80,13 @@ async def in_thread[T](do: Callable[[], T], must_finish: bool = False) -> T:
 
 @dataclass
 class Overview:
-    """Everything on the list, looked up beforehand so that drawing it is quick."""
+    """Everything on the two tabs, looked up beforehand so that drawing them is quick."""
 
     session: Session
     installed: dict[str, Installed]
     latest: dict[str, Latest]
+    configs: dict[str, ConfigStatus]
+    needs: dict[str, list[str]]  # each config's missing tools
     checking: set[str] = field(default_factory=set)  # tools whose latest version is being looked up
 
     def tool_status(self, name: str) -> tuple[str, str]:
@@ -102,8 +105,14 @@ class Overview:
 def look(paths: Paths) -> Overview:
     """What's here now, with the latest versions as far as they're known."""
     session = open_session(paths)
-    tools = list(session.catalog.tools.values())
-    return Overview(session, detect_all(tools, session.state, paths), latest_versions(tools, paths, offline=True))
+    catalog, tools = session.catalog, list(session.catalog.tools.values())
+    return Overview(
+        session,
+        detect_all(tools, session.state, paths),
+        latest_versions(tools, paths, offline=True),
+        {name: config_status(config, catalog, session.state, paths) for name, config in catalog.configs.items()},
+        {name: missing_tools(config, catalog, paths) for name, config in catalog.configs.items()},
+    )
 
 
 @dataclass
@@ -123,17 +132,19 @@ def as_change(title: str, plans: Plans, session: Session, not_done: str = "Not i
     if not plans.has_changes:  # nothing to ask, but there may be system packages to install, or a problem
         carry_out_and_report(plans, session, not_done)
     rows = [("tool", plan.tool.name, plan.action) for plan in plans.tools if plan.changes]
+    rows += [("config", plan.config.name, "link") for plan in plans.configs if not plan.error and not plan.is_done]
     return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress))
 
 
-def as_removal(names: list[str], session: Session) -> Change:
+def as_removal(kind: str, names: list[str], session: Session) -> Change:
     state, profile, paths = session.state, session.profile, session.paths
-    names = [name for name in names if name in state.tools]
-    show_removal("tool", names, state, paths)
+    names = [name for name in names if name in (state.tools if kind == "tool" else state.configs)]
+    show_removal(kind, names, state, paths)
+    action = "uninstall" if kind == "tool" else "unlink"
     return Change(
-        "Uninstall",
-        [("tool", name, "uninstall") for name in names],
-        lambda progress: carry_out_removal("tool", names, state, profile, paths, progress),
+        action.capitalize(),
+        [(kind, name, action) for name in names],
+        lambda progress: carry_out_removal(kind, names, state, profile, paths, progress),
     )
 
 
@@ -272,14 +283,22 @@ class RunScreen(Screen[None]):
         self.sub_title = f"{self.change.title}: stopping after this one…"
 
 
-# --- the list ---------------------------------------------------------------------
+# --- the two tabs -----------------------------------------------------------------
 
 
 class MainScreen(Screen[None]):
+    # A key can do something else on each tab: check_action leaves only the right one.
     BINDINGS = [
+        Binding("tab", "switch_tab", "Switch tab", priority=True, show=False),
+        Binding("h", "show_tab('tools')", "Tools", show=False),
+        Binding("l", "show_tab('configs')", "Configs", show=False),
         Binding("space", "toggle", "Select"),
+        # On both tabs, i puts it in place and x takes it away.
         Binding("i", "install", "Install/upgrade"),
-        Binding("x", "remove", "Uninstall"),
+        Binding("i", "link", "Link"),
+        Binding("x", "remove('tool')", "Uninstall"),
+        Binding("x", "remove('config')", "Unlink"),
+        Binding("n", "install_needs", "Install what it needs"),
         Binding("b", "rollback", "Roll back"),
         Binding("H,shift+h", "hold", "Hold"),
         Binding("U,shift+u", "select_upgrades", "Select upgrades"),
@@ -287,29 +306,50 @@ class MainScreen(Screen[None]):
         Binding("m", "show_only('missing')", "Missing"),
         Binding("r", "refresh", "Refresh"),
     ]
+    ON_ONE_TAB = {
+        "install": "tools",
+        "rollback": "tools",
+        "hold": "tools",
+        "select_upgrades": "tools",
+        "show_only": "tools",
+        "link": "configs",
+        "install_needs": "configs",
+    }
 
     def __init__(self, paths: Paths):
         super().__init__()
         self.paths = paths
         self.tab = "tools"
         self.overview: Overview | None = None
-        self.selected: set[str] = set()
-        self.only: str | None = None  # it can show just the upgrades, or what's missing
+        self.selected: dict[str, set[str]] = {"tools": set(), "configs": set()}
+        self.only: str | None = None  # the tools tab can show just the upgrades, or what's missing
         self.changing = False
 
     def compose(self) -> ComposeResult:
         yield Header()
-        with TabbedContent(id="tabs"), TabPane("Tools", id="tools-tab"):
-            yield VimTable(id="tools", cursor_type="row", zebra_stripes=True)
+        with TabbedContent(id="tabs"):
+            with TabPane("Tools", id="tools-tab"):
+                yield VimTable(id="tools", cursor_type="row", zebra_stripes=True)
+            with TabPane("Configs", id="configs-tab"):
+                yield VimTable(id="configs", cursor_type="row", zebra_stripes=True)
         with VerticalScroll(id="detail", can_focus=False):
             yield Static(id="detail-text")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.table().add_columns("", "Tool", "Installed", "Latest", "Status", "")
+        for tab, labels in (
+            ("tools", ("", "Tool", "Installed", "Latest", "Status", "")),
+            ("configs", ("", "Config", "Status", "Links", "")),
+        ):
+            self.table(tab).add_columns(*labels)
         self.table().focus()
         self.sub_title = "looking at what's installed…"
         self.load()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "remove":
+            return parameters == (self.tab.removesuffix("s"),)
+        return self.ON_ONE_TAB.get(action, self.tab) == self.tab
 
     @work(exclusive=True, group="load")
     async def load(self, refresh: bool = False) -> None:
@@ -320,7 +360,8 @@ class MainScreen(Screen[None]):
             self.notify(str(e), title="Can't read what's here", severity="error", timeout=15)
             return
         self.overview = overview
-        self.selected &= set(overview.installed)
+        for tab, known in (("tools", overview.installed), ("configs", overview.configs)):
+            self.selected[tab] &= set(known)
         tools = [overview.session.catalog.tools[name] for name in overview.latest]
         stale = [tool for tool in tools if refresh or not is_fresh(overview.latest[tool.name].checked)]
         overview.checking = {tool.name for tool in stale}
@@ -332,29 +373,30 @@ class MainScreen(Screen[None]):
 
     # --- drawing
 
-    def table(self) -> DataTable:
-        return self.query_one(f"#{self.tab}", DataTable)
+    def table(self, tab: str | None = None) -> DataTable:
+        return self.query_one(f"#{tab or self.tab}", DataTable)
 
-    def current(self) -> str | None:
-        table = self.table()
+    def current(self, tab: str | None = None) -> str | None:
+        table = self.table(tab)
         return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value if table.row_count else None
 
     def draw(self) -> None:
         if not self.overview:
             return
-        table, keep = self.table(), self.current()
-        row = table.cursor_row
-        with self.app.batch_update():
-            table.clear()
-            self.fill_tools(table)
-            if keep in table.rows:
-                row = table.get_row_index(keep)
-            table.move_cursor(row=min(row, max(table.row_count - 1, 0)))
+        for tab, fill in (("tools", self.fill_tools), ("configs", self.fill_configs)):
+            table, keep = self.table(tab), self.current(tab)
+            row = table.cursor_row
+            with self.app.batch_update():
+                table.clear()
+                fill(table)
+                if keep in table.rows:
+                    row = table.get_row_index(keep)
+                table.move_cursor(row=min(row, max(table.row_count - 1, 0)))
         self.show_summary()
         self.show_detail()
 
-    def mark(self, name: str) -> Text:
-        return Text("●" if name in self.selected else " ", style="bold magenta")
+    def mark(self, tab: str, name: str) -> Text:
+        return Text("●" if name in self.selected[tab] else " ", style="bold magenta")
 
     def fill_tools(self, table: DataTable) -> None:
         for name, installed in self.overview.installed.items():
@@ -364,32 +406,51 @@ class MainScreen(Screen[None]):
             latest = self.overview.latest.get(name)
             shown = "…" if name in self.overview.checking else (latest.version or "?") if latest else "-"
             style = Text(status, style=STYLES.get(status[0], "dim"))
-            cells = (self.mark(name), name, installed.version or "-", shown, style, Text(note, style="dim"))
+            cells = (self.mark("tools", name), name, installed.version or "-", shown, style, Text(note, style="dim"))
             table.add_row(*cells, key=name)
+
+    def fill_configs(self, table: DataTable) -> None:
+        for name, status in self.overview.configs.items():
+            config = self.overview.session.catalog.configs[name]
+            table.add_row(
+                self.mark("configs", name),
+                name,
+                Text(status.label, style=STYLES.get(status.label[0], "dim")),
+                short_destinations(config, self.paths),
+                Text(config_note(status, self.overview.needs[name]), style="dim"),
+                key=name,
+            )
 
     def show_summary(self) -> None:
         overview = self.overview
         if not overview:
             return
-        parts = [plural(len(overview.installed), "tool"), plural(len(overview.upgrades), "upgrade")]
-        if self.only:
-            parts.append(f"showing {self.only}")
-        if overview.checking:
-            parts.append("checking latest versions…")
-        elif checked := [latest.checked for latest in overview.latest.values() if latest.checked]:
-            parts.append(f"checked {since(time.time() - min(checked))}")
-        if self.selected:
-            parts.insert(0, f"{len(self.selected)} selected")
+        if self.tab == "tools":
+            parts = [plural(len(overview.installed), "tool"), plural(len(overview.upgrades), "upgrade")]
+            if self.only:
+                parts.append(f"showing {self.only}")
+            if overview.checking:
+                parts.append("checking latest versions…")
+            elif checked := [latest.checked for latest in overview.latest.values() if latest.checked]:
+                parts.append(f"checked {since(time.time() - min(checked))}")
+        else:
+            linked = sum(status.label.startswith("✓") for status in overview.configs.values())
+            parts = [plural(len(overview.configs), "config"), f"{linked} linked"]
+        if chosen := self.selected[self.tab]:
+            parts.insert(0, f"{len(chosen)} selected")
         self.sub_title = " · ".join(parts)
 
     def show_detail(self) -> None:
         name, text = self.current(), Text()
         if self.overview and name:
-            text = Text.assemble((name, "bold"), "  ", self.overview.session.catalog.tools[name].description)
-            for label, value in self.tool_detail(name):
+            catalog = self.overview.session.catalog
+            tools = self.tab == "tools"
+            entry = (catalog.tools if tools else catalog.configs)[name]
+            text = Text.assemble((name, "bold"), "  ", entry.description)
+            for label, value in self.tool_detail(name) if tools else self.config_detail(name):
                 text.append(f"\n{label:<9}", style="dim")
                 text.append(value)
-        elif self.overview and self.only:
+        elif self.overview and self.only and self.tab == "tools":
             text = Text({"upgrades": "Nothing to upgrade.", "missing": "Nothing is missing."}[self.only])
         self.query_one("#detail-text", Static).update(text)
         self.query_one("#detail").scroll_home(animate=False)
@@ -417,23 +478,56 @@ class MainScreen(Screen[None]):
             rows.append(("versions", url))
         return rows
 
-    def on_data_table_row_highlighted(self) -> None:
+    def config_detail(self, name: str) -> list[tuple[str, str | Text]]:
+        overview, session = self.overview, self.overview.session
+        status, needs = overview.configs[name], Text()
+        rows: list[tuple[str, str | Text]] = []
+        if status.note:
+            rows.append(("note", Text(status.note, style="yellow")))
+        for i, tool in enumerate(session.catalog.needed_tools(session.catalog.configs[name])):
+            missing = tool in overview.needs[name]
+            needs.append(", " if i else "").append(f"{tool} {'✗' if missing else '✓'}", "red" if missing else "green")
+        if needs:
+            rows.append(("needs", needs))
+        for link, how in status.links:
+            source = link.target.relative_to(session.catalog.folder)
+            style = {"linked": "green", "not linked": "dim"}.get(how, "yellow")
+            rows.append(("link", Text.assemble(f"{self.paths.tilde(link.path)} -> {source}  ", (how, style))))
+        if back := [self.paths.tilde(r.path) for r in session.state.configs.get(name, []) if r.backup]:
+            rows.append(("unlink", f"puts back {', '.join(back)}"))
+        return rows
+
+    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
+        self.tab = event.pane.id.removesuffix("-tab")
+        self.table().focus()
+        self.refresh_bindings()
+        self.show_summary()
         self.show_detail()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id == self.tab:
+            self.show_detail()
 
     # --- keys that only change what's shown
 
+    def action_switch_tab(self) -> None:
+        self.action_show_tab("configs" if self.tab == "tools" else "tools")
+
+    def action_show_tab(self, tab: str) -> None:
+        self.query_one(TabbedContent).active = f"{tab}-tab"
+
     def action_toggle(self) -> None:
         if name := self.current():
-            self.selected ^= {name}
+            self.selected[self.tab] ^= {name}
             self.draw()
             self.table().action_cursor_down()
 
     def action_select_upgrades(self) -> None:
-        upgrades, chosen = self.overview.upgrades if self.overview else set(), self.selected
+        upgrades, chosen = self.overview.upgrades if self.overview else set(), self.selected["tools"]
         if not upgrades:
             self.notify("Nothing to upgrade.")
             return
-        self.selected = chosen - upgrades if upgrades <= chosen else chosen | upgrades
+        self.selected["tools"] = chosen - upgrades if upgrades <= chosen else chosen | upgrades
         self.draw()
 
     def action_show_only(self, only: str) -> None:
@@ -446,11 +540,11 @@ class MainScreen(Screen[None]):
     # --- keys that change something
 
     def chosen(self) -> list[str]:
-        """What's selected, or else the row the cursor is on."""
+        """What's selected on this tab, or else the row the cursor is on."""
         if not self.overview:
             return []
         current = self.current()
-        return sorted(self.selected) or ([current] if current else [])
+        return sorted(self.selected[self.tab]) or ([current] if current else [])
 
     def action_hold(self) -> None:
         names = self.chosen()
@@ -471,17 +565,32 @@ class MainScreen(Screen[None]):
         if names := self.chosen():
             self.change(lambda s: as_change("Install/upgrade", planning.install_or_upgrade(names, s), s))
 
+    def action_install_needs(self) -> None:
+        names = self.chosen()
+        needs = list(dict.fromkeys(tool for name in names for tool in self.overview.needs[name]))
+        if needs:
+            self.change(lambda s: as_change("Install", planning.install(dict.fromkeys(needs), s), s))
+        elif names:
+            self.notify(f"Everything {', '.join(names)} needs is installed.")
+
     def action_rollback(self) -> None:
         if names := self.chosen():
             self.change(lambda s: as_change("Roll back", planning.rollback(names, s), s, "Not rolled back"))
 
-    def action_remove(self) -> None:
+    def action_link(self) -> None:
+        if names := self.chosen():
+            self.change(lambda s: as_change("Link", planning.link(names, s), s))
+
+    def action_remove(self, kind: str) -> None:
         if not (names := self.chosen()):
             return
-        if not any(name in self.overview.session.state.tools for name in names):
-            self.notify(f"dot didn't install {', '.join(names)}, so it leaves it alone.", severity="warning")
+        state = self.overview.session.state
+        known = state.tools if kind == "tool" else state.configs
+        if not any(name in known for name in names):
+            what = "install" if kind == "tool" else "link"
+            self.notify(f"dot didn't {what} {', '.join(names)}, so it leaves it alone.", severity="warning")
             return
-        self.change(lambda s: as_removal(names, s))
+        self.change(lambda s: as_removal(kind, names, s))
 
     @work(group="change")
     async def change(self, plan: Callable[[Session], Change]) -> None:
@@ -508,7 +617,7 @@ class MainScreen(Screen[None]):
         finally:
             self.changing = False
         if ran:
-            self.selected = set()
+            self.selected = {"tools": set(), "configs": set()}
             self.load()
         self.show_summary()
 
@@ -518,7 +627,7 @@ class DotApp(App[None]):
     ENABLE_COMMAND_PALETTE = False
     VERTICAL_BREAKPOINTS = [(0, "-short"), (28, "-tall")]
     CSS = """
-    #tabs, #tabs > ContentSwitcher, #tabs TabPane, #tools { height: 1fr; }
+    #tabs, #tabs > ContentSwitcher, #tabs TabPane, #tools, #configs { height: 1fr; }
     #tabs TabPane { padding: 0; }
     /* A fixed height, so the table doesn't jump. */
     #detail { height: 9; padding: 0 1; border-top: solid $primary; }
