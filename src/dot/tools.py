@@ -66,7 +66,7 @@ def detect_all(tools: list[Tool], state: State, paths: Paths) -> dict[str, Insta
 
 
 def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
-    if installed.source in ("system", "other"):
+    if installed.source in ("system", "uv", "other"):
         return installed.source
     if installed.source == "missing":
         return "✗ missing"
@@ -90,7 +90,7 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
 class ToolPlan:
     tool: Tool
     asked: bool  # named by the user, not only required by something else
-    # install, relink, keep, skip (dot can't install it) or error
+    # install, relink, adopt (uv has it: only remember it), keep, skip (dot can't install it) or error
     action: str = "keep"
     version: str | None = None
     old_version: str | None = None  # the version dot replaces
@@ -150,10 +150,14 @@ def _plan(
             plan.note = installed.note
         return
     now = method.installed(tool, record, paths) if record else None
+    if installed.source == "uv":
+        now = installed.version
     target = method.version_of(tool, version) if version else tool.pin
     if now and not version and target in (None, now):
         plan.version = now
-        if installed.source == "broken":
+        if not record:
+            plan.action, plan.note = "adopt", f"uv already has {now}, and dot will manage it from now on"
+        elif installed.source == "broken":
             plan.action, plan.note = "relink", "puts its links back"
         else:
             plan.note = f"{now} is already installed"

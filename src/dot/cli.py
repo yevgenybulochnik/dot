@@ -213,12 +213,12 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         unknown = [
             n
             for n in names
-            if installed[n].source not in ("dot", "system") and not requested.get(n) and not catalog.tools[n].pin
+            if installed[n].source not in ("dot", "uv", "system") and not requested.get(n) and not catalog.tools[n].pin
         ]
         latest = latest_versions([catalog.tools[name] for name in unknown], paths)
         plans = plan_installs(requested, names, catalog, installed, latest, state, paths)
         show_installs(plans, paths)
-        changes = [plan for plan in plans if plan.action in ("install", "relink")]
+        changes = [plan for plan in plans if plan.action in ("install", "relink", "adopt")]
         if any(plan.action == "install" or plan.moves for plan in changes) and not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0

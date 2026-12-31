@@ -35,7 +35,7 @@ class Step:
 
 @dataclass
 class Installed:
-    source: str  # dot, broken (dot's, but damaged), system, other or missing
+    source: str  # dot, broken (dot's, but damaged), uv (but not by dot), system, other or missing
     version: str | None = None
     note: str = ""
 

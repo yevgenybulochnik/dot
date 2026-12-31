@@ -10,7 +10,7 @@ from packaging.utils import canonicalize_name
 from dot import net
 from dot.catalog import Tool
 from dot.errors import DotError
-from dot.methods.base import Method, Step
+from dot.methods.base import Installed, Method, Step
 from dot.paths import Paths
 from dot.state import ToolRecord
 from dot.system import run, try_run
@@ -29,6 +29,11 @@ class UvTool(Method):
 
     def fetch_latest(self, tool: Tool) -> str:
         return net.pypi_latest(_name(tool.package))
+
+    def find(self, tool: Tool, paths: Paths) -> Installed:
+        if version := self._versions().get(_name(tool.package)):
+            return Installed("uv", version, f"installed with uv: dot install {tool.name} to manage it here")
+        return super().find(tool, paths)
 
     def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
         return self._versions().get(_name(tool.package))
