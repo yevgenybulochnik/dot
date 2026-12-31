@@ -194,11 +194,11 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     for shell, source in entry.get("completions", {}).items():
         if shell not in ("zsh", "bash"):
             raise DotError(f"{where}: completions can be for zsh or bash, not {shell}")
-        if not isinstance(source, str) and not (
-            isinstance(source, dict) and list(source) == ["cmd"] and isinstance(source["cmd"], str) and source["cmd"]
-        ):
+        if not isinstance(source, str) and not _is_command(source):
             raise DotError(f'{where}: {shell} completions must be a path in the release or {{ cmd = "..." }}')
-    commands = [source["cmd"] for source in entry.get("completions", {}).values() if isinstance(source, dict)]
+    skills = _skills(where, method, entry.get("skills", []))
+    printed = [*entry.get("completions", {}).values(), *skills.values()]
+    commands = [source["cmd"] for source in printed if isinstance(source, dict)]
     for command in [*commands, entry.get("version_cmd", name)]:
         try:
             words = shlex.split(command)
@@ -231,7 +231,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         pin=entry.get("pin"),
         man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
         completions=entry.get("completions", {}),
-        skills=_skills(where, entry.get("skills", [])),
+        skills=skills,
         source=entry.get("source", ""),
         package=entry.get("package", name),
         url=entry.get("url", ""),
@@ -252,12 +252,28 @@ def _bins(where: str, value: list | dict) -> dict[str, str]:
     return value
 
 
-def _skills(where: str, value: list | dict) -> dict[str, str | dict]:
+def _is_command(value: object) -> bool:
+    """Whether it's { cmd = "..." }, for something the tool itself prints."""
+    return isinstance(value, dict) and list(value) == ["cmd"] and isinstance(value["cmd"], str) and bool(value["cmd"])
+
+
+def _skills(where: str, method: str, value: list | dict) -> dict[str, str | dict]:
+    if value and method not in ("github-release", "download", "git"):
+        raise DotError(f"{where} can't have skills: only releases and git tools can")
     if isinstance(value, list):
+        if "." in value:
+            raise DotError(f'{where}: skill "." has no name, so give it a name: skills = {{ NAME = "." }}')
         value = {PurePosixPath(path).name: path for path in value}
-    for source in value.values():
-        if isinstance(source, str) and source != ".":  # . when the whole repository is the skill
-            _inside(where, "skills", source)
+    for name, source in value.items():
+        if not re.fullmatch(r"\w[\w.-]*", name):
+            raise DotError(f'{where}: "{name}" can\'t be the name of a skill')
+        if isinstance(source, str):
+            if source != ".":  # the whole repository is the skill
+                _inside(where, "skills", source)
+        elif method == "git":  # it has no program that dot could ask
+            raise DotError(f"{where}: skill {name} must be a folder in the checkout")
+        elif not _is_command(source):
+            raise DotError(f'{where}: skill {name} must be a folder in the release or {{ cmd = "..." }}')
     return value
 
 
