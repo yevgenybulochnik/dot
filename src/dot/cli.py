@@ -21,6 +21,7 @@ from dot.configs import (
 from dot.errors import DotError
 from dot.latest import latest_versions
 from dot.methods import METHODS
+from dot.methods.packages import how_to_install
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import State, load_profile, load_state, locked, save_profile
@@ -237,10 +238,19 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         save_profile(profile, paths)
         for line in after_install(changes, failed, catalog, state, paths):
             say(line)
+    say_how_to_install([plan.tool for plan in plans if plan.action == "skip"])
     skipped = [plan.tool.name for plan in plans if plan.action == "skip" and plan.asked and not args.all]
     if failed or skipped:
         say(paint(f"Not installed: {', '.join(failed + skipped)}", RED))
     return 1 if failed or skipped else 0
+
+
+def say_how_to_install(tools: list[Tool]) -> None:
+    """The commands for system packages, which dot never runs because they need sudo."""
+    if tools:
+        say("To install the system packages, run:")
+        for command in how_to_install(tools):
+            say(f"  {command}")
 
 
 def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
@@ -360,11 +370,14 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
             say(f"{paint('already linked' if was_done else 'linked', GREEN)} {name}")
         profile.configs += done
         save_profile(profile, paths)
+    missing: dict[str, None] = {}
     for name in done:
         if needs := missing_tools(catalog.configs[name], catalog, paths):
-            can = [need for need in needs if METHODS[catalog.tools[need].method].installs]
-            hint = f" (dot install {' '.join(can)})" if can else ""
-            say(f"{name} needs tools that aren't installed: {', '.join(needs)}{hint}")
+            say(f"{name} needs tools that aren't installed: {', '.join(needs)}")
+            missing |= dict.fromkeys(needs)
+    if can := [name for name in missing if METHODS[catalog.tools[name].method].installs]:
+        say(f"To install them: dot install {' '.join(can)}")
+    say_how_to_install([catalog.tools[name] for name in missing if name not in can])
     if failed:
         say(paint(f"Not linked: {', '.join(failed)}", RED))
     return 1 if failed else 0

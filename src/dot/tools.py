@@ -13,6 +13,7 @@ from dot.latest import Latest
 from dot.links import Link, apply_links, is_dots, occupied, points_to, remove_link
 from dot.methods import METHODS
 from dot.methods.base import Installed, Step, folder_of
+from dot.methods.packages import how_to_install
 from dot.output import warn
 from dot.paths import Paths
 from dot.state import State, ToolRecord, save_state
@@ -157,8 +158,10 @@ def _plan(
     if record and (problem := _changed_method(tool, record)):
         raise DotError(problem)
     if installed.source == "system" or not method.installs:
+        if version:
+            raise DotError("it comes from your package manager, so dot can't choose its version")
         if installed.source == "missing":
-            plan.action, plan.note = "skip", f"not installed, and dot can't install {tool.method} tools yet"
+            plan.action, plan.note = "skip", f"not installed: {' or '.join(how_to_install([tool]))}"
         else:
             plan.note = installed.note
         return
