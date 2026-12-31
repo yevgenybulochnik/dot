@@ -343,6 +343,16 @@ def test_a_mistake_in_dot_toml_keeps_the_list(ready, tui):
     tui(steps)
 
 
+def test_messages_keep_their_square_brackets(ready, tui):
+    async def steps(s: Screen) -> None:
+        ready.toml('[tools.demo]\nmethod = "system"\n')
+        await s.press("r")
+        await s.until(lambda: s.app.screen.query("Toast"), "the message")
+        assert "[config.NAME], not [tools]" in s.app.screen.query("Toast").last().render().plain
+
+    tui(steps)
+
+
 def test_what_left_dot_toml_is_mentioned(ready, tui):
     ready("install", "demo", "--yes")
     ready.toml("")
