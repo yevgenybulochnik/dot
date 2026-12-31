@@ -40,6 +40,7 @@ class FakeGitHub:
     def __init__(self):
         self.releases: dict[tuple[str, str], dict[str, bytes]] = {}  # (repo, tag) -> file name -> contents
         self.latest: dict[str, str] = {}
+        self.pre_releases: set[str] = set()  # tags
         self.pypi: dict[str, str] = {}  # package -> latest version
         self.go: dict[str, bytes] = {}  # version -> its Linux build, newest first
         self.digests = True
@@ -91,6 +92,18 @@ class FakeGitHub:
             repo, tag = "/".join(parts[2:4]), "/".join(parts[6:])
             if self.fail:
                 return self.fail, {}, b"{}"
+            if parts[4].startswith("releases?"):
+                tags = [tag for name, tag in self.releases if name == repo]
+                found = [
+                    {
+                        "tag_name": tag,
+                        "draft": False,
+                        "prerelease": tag in self.pre_releases,
+                        "published_at": f"2026-01-{day:02}T12:00:00Z",
+                    }
+                    for day, tag in enumerate(tags, 1)
+                ]
+                return (200, {}, json.dumps(found[::-1][:100]).encode()) if tags else (404, {}, b"{}")
             if (repo, tag) not in self.releases:
                 return 404, {}, b"{}"
             assets = [
