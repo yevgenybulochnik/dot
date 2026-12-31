@@ -237,7 +237,7 @@ def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
         note = plan.note
         if plan.asset and plan.action == "install":
             size = f", {plan.asset.size / 1e6:.1f} MB" if plan.asset.size else ""
-            note = f"{plan.asset.name}{size}"
+            note = f"{plan.asset.name}{size}" + ("" if plan.asset.sha256 else ", no checksum to check it against")
         say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint(note, DIM)}")
     show_moves([path for plan in plans for path in plan.moves], "uninstall", paths)
 

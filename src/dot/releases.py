@@ -24,7 +24,7 @@ from dot import net, system
 from dot.catalog import Tool
 from dot.errors import DotError
 from dot.links import Link
-from dot.output import say
+from dot.output import say, warn
 from dot.paths import Paths
 from dot.versions import tags_for
 
@@ -42,6 +42,7 @@ class Asset:
 
     name: str
     url: str
+    sha256: str | None
     size: int | None
 
 
@@ -76,7 +77,9 @@ def _choose(tool: Tool, version: str, assets: list[dict]) -> Asset:
         what = f"{len(found)} files match" if found else "no file matches"
         raise DotError(f"{what} {pattern} in {tool.repo} {version}, so change its asset in dot.toml (files: {names})")
     asset = found[0]
-    return Asset(asset["name"], asset["browser_download_url"], asset.get("size"))
+    digest = asset.get("digest") or ""
+    sha256 = digest.removeprefix("sha256:") if digest.startswith("sha256:") else None
+    return Asset(asset["name"], asset["browser_download_url"], sha256, asset.get("size"))
 
 
 # --- on disk ----------------------------------------------------------------------
@@ -92,7 +95,7 @@ def check_version(version: str) -> None:
 
 
 def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
-    """Download and unpack a release in a temporary folder, then switch to it."""
+    """Download, check and unpack a release in a temporary folder, then switch to it."""
     check_version(version)
     folder = folder_of(tool.name, paths)
     folder.mkdir(parents=True, exist_ok=True)
@@ -100,7 +103,9 @@ def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
     try:
         size = f" ({asset.size / 1e6:.1f} MB)" if asset.size else ""
         say(f"  downloading {asset.name}{size}")
-        net.download(asset.url, tmp / "download")
+        net.download(asset.url, tmp / "download", asset.sha256, asset.size)
+        if not asset.sha256:
+            warn(f"{asset.name} has no published checksum, so it couldn't be checked")
         files = _unpack(tmp / "download", tmp / "files", asset.name, tool)
         for file in tool.bins.values():
             (files / file).chmod(stat.S_IMODE((files / file).stat().st_mode) | 0o755)

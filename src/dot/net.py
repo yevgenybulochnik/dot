@@ -1,9 +1,9 @@
-"""The network: GitHub, and downloads."""
+"""The network: GitHub, and downloads checked against their published checksums."""
 
 import functools
+import hashlib
 import http.client
 import json
-import shutil
 import ssl
 import urllib.error
 import urllib.parse
@@ -76,6 +76,17 @@ def release_assets(repo: str, tag: str) -> list[dict] | None:
         raise DotError(f"can't read the release {tag} of {repo}: {e}") from None
 
 
-def download(url: str, to: Path) -> None:
-    with _open(url) as response, open(to, "wb") as out:
-        shutil.copyfileobj(response, out)
+def download(url: str, to: Path, sha256: str | None, size: int | None) -> None:
+    digest, received = hashlib.sha256(), 0
+    try:
+        with _open(url) as response, open(to, "wb") as out:
+            while chunk := response.read(1 << 16):
+                out.write(chunk)
+                digest.update(chunk)
+                received += len(chunk)
+    except http.client.HTTPException as e:
+        raise DotError(f"the download stopped early: {e}") from None
+    if size is not None and received != size:
+        raise DotError(f"the download stopped early: got {received} of {size} bytes")
+    if sha256 and digest.hexdigest() != sha256:
+        raise DotError("the download doesn't match its published checksum, so it wasn't installed")
