@@ -43,9 +43,11 @@ from dot.run import (
 from dot.session import Session, left_behind, open_session
 from dot.state import locked, set_holds
 from dot.system import ignoring_ctrl_c
+from dot.theme import NAMED, THEME
 from dot.tools import detect_all, tool_note, tool_status
 
 STYLES = {"✓": "green", "↑": "yellow", "≠": "yellow", "?": "yellow", "✗": "red", "!": "red"}
+STYLES |= {"held": "magenta", "pinned": "magenta", "checking": "cyan"}
 SOURCES = {
     "dot": "installed by dot",
     "broken": "installed by dot, but broken",
@@ -449,8 +451,8 @@ class MainScreen(Screen[None]):
                 continue
             latest = self.overview.latest.get(name)
             shown = "…" if name in self.overview.checking else (latest.version or "?") if latest else "-"
-            style = Text(status, style=STYLES.get(status[0], "dim"))
-            cells = (self.mark("tools", name), name, installed.version or "-", shown, style, Text(note, style="dim"))
+            label = Text(status, style=STYLES.get(status, STYLES.get(status[0], "dim")))
+            cells = (self.mark("tools", name), name, installed.version or "-", shown, label, Text(note, style="dim"))
             table.add_row(*cells, key=name)
 
     def fill_configs(self, table: DataTable) -> None:
@@ -490,7 +492,7 @@ class MainScreen(Screen[None]):
             catalog = self.overview.session.catalog
             tools = self.tab == "tools"
             entry = (catalog.tools if tools else catalog.configs)[name]
-            text = Text.assemble((name, "bold"), "  ", entry.description)
+            text = Text.assemble((name, "bold blue"), "  ", entry.description)
             for label, value in self.tool_detail(name) if tools else self.config_detail(name):
                 text.append(f"\n{label:<9}", style="dim")
                 text.append(value)
@@ -708,11 +710,15 @@ class DotApp(App[None]):
     #tabs, #tabs > ContentSwitcher, #tabs TabPane, #tools, #configs { height: 1fr; }
     #tabs TabPane { padding: 0; }
     /* A fixed height, so the table doesn't jump. */
-    #detail { height: 9; padding: 0 1; border-top: solid $primary; }
+    #detail { height: 9; padding: 0 1; border-top: solid $primary 40%; }
     .-short #detail { height: 5; }
     #review { padding: 1 2; }
     #progress { height: auto; max-height: 50%; }
-    #log { height: 1fr; padding: 0 1; border-top: solid $primary; }
+    #log { height: 1fr; padding: 0 1; border-top: solid $primary 40%; }
+    DataTable, DataTable:focus, #log, #log:focus { background: $background; background-tint: transparent; }
+    DataTable > .datatable--header { color: $primary; }
+    Tabs Underline > .underline--bar { color: $primary; }
+    Toast { background: $panel; }
     """
     BINDINGS = [
         Binding("question_mark", "toggle_help", "Keys"),
@@ -722,6 +728,8 @@ class DotApp(App[None]):
     def __init__(self, paths: Paths):
         super().__init__()
         self.paths = paths
+        self.register_theme(THEME)
+        self.theme, self.ansi_theme_dark = THEME.name, NAMED
 
     def get_default_screen(self) -> Screen:
         return MainScreen(self.paths)
