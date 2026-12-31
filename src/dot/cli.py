@@ -88,6 +88,8 @@ def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
         print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
     linked = sum(status.label.startswith("✓") for status in statuses.values())
     say(paint(f"\n{plural(len(rows), 'config')}, {linked} linked", DIM))
+    for name in sorted(set(state.configs) - set(catalog.configs)):
+        warn(f"{name} is linked but no longer in {FILE_NAME}: dot unlink {name} removes its links")
     return 0
 
 
@@ -105,7 +107,7 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
         if not names:
             raise DotError("name the configs to link (dot list shows them), or pass --all")
         check_configs(names, catalog)
-        plans = plan_links([catalog.configs[name] for name in names], catalog)
+        plans = plan_links([catalog.configs[name] for name in names], catalog, state, paths)
         show_plans(plans, paths)
         if any(plan.moves for plan in plans) and not confirm("Go ahead?", args.yes):
             say("Nothing changed.")

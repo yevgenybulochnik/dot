@@ -71,7 +71,7 @@ def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths:
         backup = record.backup if record else None
         if not points_to(link.path, link.target):
             moved = None
-            if occupied(link.path):
+            if occupied(link.path) and not (record and points_to(link.path, record.target)):
                 moved = move_aside(link.path, backups, paths)
             make_symlink(link)
             if moved and backup and occupied(backup):
