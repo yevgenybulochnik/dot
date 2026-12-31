@@ -141,7 +141,7 @@ def save_profile(profile: Profile, paths: Paths) -> None:
     def quoted(value: str) -> str:
         return json.dumps(value, ensure_ascii=False)
 
-    lines = ["# What this machine uses, written by dot."]
+    lines = ["# What this machine uses, written by dot. dot sync installs and links it again."]
     if profile.dotfiles:
         lines.append(f"dotfiles = {quoted(profile.dotfiles)}")
     for key, names in (("configs", profile.configs), ("tools", profile.tools)):

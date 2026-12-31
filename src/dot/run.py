@@ -23,7 +23,7 @@ from dot.versions import compare
 class Plans:
     tools: list[ToolPlan] = field(default_factory=list)
     configs: list[LinkPlan] = field(default_factory=list)
-    remember: bool = False  # add what was asked for to this machine's profile
+    remember: bool = False  # add what was asked for to this machine's profile, for dot sync
 
     @property
     def has_changes(self) -> bool:

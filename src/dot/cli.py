@@ -192,14 +192,14 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         if not requested:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
         check_tools(requested, session.catalog)
-        plans = Plans(tools=install_plans(requested, session, not args.no_deps), remember=True)
+        plans = Plans(tools=install_plans(requested, session, deps=not args.no_deps), remember=True)
         code = run_plans(plans, session, args.yes)
     if skipped := [plan.tool.name for plan in plans.tools if plan.action == "skip" and plan.asked and not args.all]:
         say(paint(f"Not installed: {', '.join(skipped)}", RED))
     return 1 if skipped else code
 
 
-def install_plans(requested: dict[str, str | None], session: Session, deps: bool) -> list[ToolPlan]:
+def install_plans(requested: dict[str, str | None], session: Session, deps: bool = True) -> list[ToolPlan]:
     catalog, state, paths = session.catalog, session.state, session.paths
     names = catalog.with_requires(requested) if deps else list(requested)
     tools = [catalog.tools[name] for name in names]
@@ -251,6 +251,32 @@ def cmd_hold(args: argparse.Namespace, paths: Paths) -> int:
         save_profile(profile, paths)
     say(f"Held: {', '.join(f'{name} {version}' for name, version in sorted(profile.hold.items())) or 'nothing'}")
     return 0
+
+
+def cmd_sync(args: argparse.Namespace, paths: Paths) -> int:
+    with locked(paths):
+        session = open_session(paths)
+        catalog, profile = session.catalog, session.profile
+        for kind, names, known in (
+            ("tool", profile.tools, catalog.tools),
+            ("config", profile.configs, catalog.configs),
+        ):
+            for name in names:
+                if name not in known:
+                    warn(f"{kind} {name} is in {paths.tilde(paths.profile)} but no longer in {FILE_NAME}: skipped")
+        tools = [name for name in profile.tools if name in catalog.tools]
+        configs = [catalog.configs[name] for name in profile.configs if name in catalog.configs]
+        if not tools and not configs:
+            say(f"{paths.tilde(paths.profile)} lists nothing yet: dot install and dot link add to it.")
+            return 0
+        plans = Plans(
+            [plan for plan in install_plans(dict.fromkeys(tools), session) if plan.action != "keep"],
+            [plan for plan in plan_links(configs, catalog, session.state, paths) if plan.error or not plan.is_done],
+        )
+        if not plans.tools and not plans.configs:
+            say(f"Everything is in place: {plural(len(tools), 'tool')} and {plural(len(configs), 'config')}.")
+            return 0
+        return run_plans(plans, session, args.yes)
 
 
 def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
@@ -389,6 +415,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="+", metavar="TOOL")
     p = add("unhold", cmd_hold, "let held tools upgrade again")
     p.add_argument("names", nargs="+", metavar="TOOL")
+    p = add("sync", cmd_sync, "install and link everything this machine's profile lists, and repair what's broken")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing them")
