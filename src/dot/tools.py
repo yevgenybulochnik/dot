@@ -230,6 +230,8 @@ def _plan_install(
             plan.note = f"{now} is already installed"
         return
     tag, plan.chosen, plan.latest = None, bool(version), latest.version
+    if not target and record and not tool.url:
+        target = record.version  # a repair brings back the same version
     if not target:
         if not latest.version:
             raise DotError(f"can't find the latest version: {latest.error or 'it has not been checked'}")
