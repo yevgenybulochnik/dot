@@ -2,7 +2,7 @@
 
 import ctypes.util
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -78,7 +78,7 @@ def detect_all(tools: list[Tool], state: State, paths: Paths) -> dict[str, Insta
         return {tool.name: installed for tool, installed in zip(tools, found, strict=True)}
 
 
-def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
+def tool_status(tool: Tool, installed: Installed, latest: Latest | None, held: bool) -> str:
     if installed.source in ("system", "uv", "other"):
         return installed.source
     if installed.source == "missing":
@@ -89,6 +89,8 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
         return "! changed"
     if tool.pin:
         return "pinned"
+    if held:
+        return "held"
     if not latest or not latest.version or not installed.version:
         return "? unknown"
     return {"same": "✓ latest", "upgrade": "↑ upgrade", "differs": "≠ differs"}[
@@ -144,12 +146,13 @@ def plan_upgrades(
     asked: bool,
     installed: dict[str, Installed],
     latest: dict[str, Latest],
+    hold: Collection[str],
     state: State,
     paths: Paths,
 ) -> list[ToolPlan]:
     def fill(plan: ToolPlan) -> None:
         name = plan.tool.name
-        _plan_upgrade(plan, installed[name], latest.get(name, Latest()), state, paths)
+        _plan_upgrade(plan, installed[name], latest.get(name, Latest()), name in hold, state, paths)
 
     return _make_plans([ToolPlan(tool, asked) for tool in tools], fill, state, paths)
 
@@ -234,7 +237,7 @@ def _plan_install(
     plan.old_version = now or (record.version if record else None)
 
 
-def _plan_upgrade(plan: ToolPlan, installed: Installed, latest: Latest, state: State, paths: Paths) -> None:
+def _plan_upgrade(plan: ToolPlan, installed: Installed, latest: Latest, held: bool, state: State, paths: Paths) -> None:
     tool, record = plan.tool, state.tools.get(plan.tool.name)
     if not record:
         if installed.source == "missing":
@@ -248,6 +251,9 @@ def _plan_upgrade(plan: ToolPlan, installed: Installed, latest: Latest, state: S
         plan.note = f"pinned to {tool.pin} in dot.toml"
         if tool.pin != installed.version:
             plan.note += f": dot install {tool.name} switches to it"
+        return
+    if held:
+        plan.note = f"held at {installed.version}: dot unhold {tool.name} lets it upgrade"
         return
     if latest.error or not latest.version:
         raise DotError(f"can't find the latest version: {latest.error or 'it has not been checked'}")

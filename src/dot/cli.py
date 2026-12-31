@@ -121,7 +121,7 @@ def tool_rows(tools: list[Tool], session: Session, args: argparse.Namespace) -> 
     rows = []
     for tool in tools:
         now, newest = installed[tool.name], latest.get(tool.name)
-        status = tool_status(tool, now, newest)
+        status = tool_status(tool, now, newest, tool.name in session.profile.hold)
         notes = [now.note]
         if status == "! changed":
             notes.append(f"{FILE_NAME} pins {tool.pin}: dot install {tool.name} switches to it")
@@ -213,9 +213,9 @@ def cmd_upgrade(args: argparse.Namespace, paths: Paths) -> int:
         tools = [tool for name, tool in catalog.tools.items() if name in (state.tools if args.all else args.names)]
         installed = detect_all(tools, state, paths)
         latest = latest_versions([tool for tool in tools if tool.name in state.tools], paths, refresh=True)
-        plans = plan_upgrades(tools, not args.all, installed, latest, state, paths)
-        # With --all, only what upgrades (or can't): the rest is up to date.
-        shown = [p for p in plans if not args.all or p.action != "keep"]
+        plans = plan_upgrades(tools, not args.all, installed, latest, session.profile.hold, state, paths)
+        # With --all, only what upgrades (or can't) and what's held: the rest is up to date.
+        shown = [p for p in plans if not args.all or p.action != "keep" or p.tool.name in session.profile.hold]
         if shown:
             code = run_plans(Plans(tools=shown), session, args.yes, not_done="Not upgraded")
         if not any(plan.changes for plan in plans):
@@ -230,6 +230,21 @@ def cmd_rollback(args: argparse.Namespace, paths: Paths) -> int:
         tools = [session.catalog.tools[name] for name in dict.fromkeys(args.names)]
         plans = Plans(tools=plan_rollbacks(tools, session.state, paths))
         return run_plans(plans, session, args.yes, not_done="Not rolled back")
+
+
+def cmd_hold(args: argparse.Namespace, paths: Paths) -> int:
+    with locked(paths):
+        state, profile = load_state(paths), load_profile(paths)
+        if other := [name for name in args.names if name not in state.tools and name not in profile.hold]:
+            raise DotError(f"not installed by dot: {', '.join(other)}")
+        for name in args.names:
+            if args.command == "unhold":
+                profile.hold.pop(name, None)
+            elif name in state.tools:
+                profile.hold[name] = state.tools[name].version
+        save_profile(profile, paths)
+    say(f"Held: {', '.join(f'{name} {version}' for name, version in sorted(profile.hold.items())) or 'nothing'}")
+    return 0
 
 
 def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
@@ -275,6 +290,7 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
                 say(f"{paint('failed', RED)} {name}: {e}")
                 continue
             profile.tools = [t for t in profile.tools if t != name]
+            profile.hold.pop(name, None)
         save_profile(profile, paths)
     return 1 if failed else 0
 
@@ -356,13 +372,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
     p.add_argument("--no-deps", action="store_true", help="leave out the tools these require")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
-    p = add("upgrade", cmd_upgrade, "upgrade tools dot installed, except pinned ones")
+    p = add("upgrade", cmd_upgrade, "upgrade tools dot installed, except held and pinned ones")
     p.add_argument("names", nargs="*", metavar="TOOL")
     p.add_argument("--all", action="store_true", help="every tool with a newer version")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before upgrading")
     p = add("rollback", cmd_rollback, "go back to the version a tool had before")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
+    p = add("hold", cmd_hold, "keep tools at the version they have")
+    p.add_argument("names", nargs="+", metavar="TOOL")
+    p = add("unhold", cmd_hold, "let held tools upgrade again")
+    p.add_argument("names", nargs="+", metavar="TOOL")
     p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing them")

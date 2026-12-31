@@ -53,6 +53,7 @@ class Profile:
     dotfiles: str | None = None
     configs: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
+    hold: dict[str, str] = field(default_factory=dict)  # tools that upgrades leave alone, and their version
 
 
 @contextmanager
@@ -123,14 +124,16 @@ def load_profile(paths: Paths) -> Profile:
         return Profile()
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise DotError(f"can't read {paths.tilde(file)}: {e}") from None
-    if unknown := sorted(set(data) - {"dotfiles", "configs", "tools"}):
+    if unknown := sorted(set(data) - {"dotfiles", "configs", "tools", "hold"}):
         raise DotError(f"{paths.tilde(file)} has an unknown setting: {', '.join(unknown)}")
-    profile = Profile(data.get("dotfiles"), data.get("configs", []), data.get("tools", []))
+    profile = Profile(data.get("dotfiles"), data.get("configs", []), data.get("tools", []), data.get("hold", {}))
     if not isinstance(profile.dotfiles, str | None):
         raise DotError(f"{paths.tilde(file)}: dotfiles must be a path in quotes")
     for key, names in (("configs", profile.configs), ("tools", profile.tools)):
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             raise DotError(f"{paths.tilde(file)}: {key} must be a list of names in quotes")
+    if not isinstance(profile.hold, dict) or not all(isinstance(version, str) for version in profile.hold.values()):
+        raise DotError(f'{paths.tilde(file)}: hold must be a table of tool = "version"')
     return profile
 
 
@@ -143,4 +146,6 @@ def save_profile(profile: Profile, paths: Paths) -> None:
         lines.append(f"dotfiles = {quoted(profile.dotfiles)}")
     for key, names in (("configs", profile.configs), ("tools", profile.tools)):
         lines.append(f"{key} = [{', '.join(quoted(name) for name in sorted(set(names)))}]")
+    hold = [f"{quoted(name)} = {quoted(version)}" for name, version in sorted(profile.hold.items())]
+    lines.append(f"hold = {{ {', '.join(hold)} }}" if hold else "hold = {}")
     replace_file(paths.profile, "\n".join(lines) + "\n")
