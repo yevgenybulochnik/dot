@@ -1,6 +1,6 @@
 """The interface that plain dot opens: a list of tools.
 
-Slow work runs in a thread beside it.
+It makes the same plans as the commands and carries them out with the same code. Slow work runs in a thread beside it.
 """
 
 import asyncio
@@ -20,13 +20,16 @@ from textual.containers import VerticalScroll
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
+from dot import planning
 from dot.errors import DotError
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
 from dot.methods.base import Installed
-from dot.output import plural, since
+from dot.output import lines_to, plural, say, since
 from dot.paths import Paths
+from dot.run import Plans, carry_out_and_report, show_plans
 from dot.session import Session, open_session
+from dot.state import locked
 from dot.tools import detect_all, tool_note, tool_status
 
 STYLES = {"✓": "green", "↑": "yellow", "≠": "yellow", "?": "yellow", "✗": "red", "!": "red"}
@@ -98,6 +101,23 @@ def look(paths: Paths) -> Overview:
     return Overview(session, detect_all(tools, session.state, paths), latest_versions(tools, paths, offline=True))
 
 
+@dataclass
+class Change:
+    """Something to review."""
+
+    title: str
+    lines: list[str] = field(default_factory=list)  # what the commands would print before asking
+
+
+def as_change(title: str, plans: Plans, session: Session) -> Change:
+    if plans.tools or plans.configs:
+        show_plans(plans, session.paths)
+        say()
+    if not plans.has_changes:  # nothing to ask, but there may be system packages to install, or a problem
+        carry_out_and_report(plans, session)
+    return Change(title)
+
+
 # --- vim keys, on top of the arrow and page keys Textual already has ----------------
 
 
@@ -123,8 +143,35 @@ class VimTable(DataTable):
             self.move_cursor(row=min(max(self.cursor_row + direction * step, 0), self.row_count - 1))
 
 
+class VimScroll(VerticalScroll):
+    BINDINGS = vim_keys("scroll_down", "scroll_up", "scroll_home", "scroll_end")
+
+    def action_half_page(self, direction: int) -> None:
+        self.scroll_relative(y=direction * max(1, self.scrollable_content_region.height // 2), animate=False)
+
+
+# --- reviewing and running a change -----------------------------------------------
+
+
 class ReviewScreen(Screen[bool]):
     """What will happen, before anything does."""
+
+    BINDINGS = [
+        Binding("escape", "dismiss(False)", "Back", priority=True),
+    ]
+
+    def __init__(self, change: Change):
+        super().__init__()
+        self.change = change
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with VimScroll(id="review"):
+            yield Static(Text.from_ansi("\n".join(self.change.lines)))
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.sub_title = self.change.title
 
 
 class RunScreen(Screen[None]):
@@ -136,6 +183,8 @@ class RunScreen(Screen[None]):
 
 class MainScreen(Screen[None]):
     BINDINGS = [
+        Binding("space", "toggle", "Select"),
+        Binding("i", "install", "Install"),
         Binding("u", "show_only('upgrades')", "Upgrades"),
         Binding("m", "show_only('missing')", "Missing"),
         Binding("r", "refresh", "Refresh"),
@@ -145,7 +194,9 @@ class MainScreen(Screen[None]):
         super().__init__()
         self.paths = paths
         self.overview: Overview | None = None
+        self.selected: set[str] = set()
         self.only: str | None = None  # it can show just the upgrades, or what's missing
+        self.changing = False
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -155,7 +206,7 @@ class MainScreen(Screen[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.table().add_columns("Tool", "Installed", "Latest", "Status", "")
+        self.table().add_columns("", "Tool", "Installed", "Latest", "Status", "")
         self.table().focus()
         self.sub_title = "looking at what's installed…"
         self.load()
@@ -169,6 +220,7 @@ class MainScreen(Screen[None]):
             self.notify(str(e), title="Can't read what's here", severity="error", timeout=15)
             return
         self.overview = overview
+        self.selected &= set(overview.installed)
         tools = [overview.session.catalog.tools[name] for name in overview.latest]
         stale = [tool for tool in tools if refresh or not is_fresh(overview.latest[tool.name].checked)]
         overview.checking = {tool.name for tool in stale}
@@ -201,6 +253,9 @@ class MainScreen(Screen[None]):
         self.show_summary()
         self.show_detail()
 
+    def mark(self, name: str) -> Text:
+        return Text("●" if name in self.selected else " ", style="bold magenta")
+
     def fill_tools(self, table: DataTable) -> None:
         for name, installed in self.overview.installed.items():
             status, note = self.overview.tool_status(name)
@@ -209,7 +264,7 @@ class MainScreen(Screen[None]):
             latest = self.overview.latest.get(name)
             shown = "…" if name in self.overview.checking else (latest.version or "?") if latest else "-"
             style = Text(status, style=STYLES.get(status[0], "dim"))
-            cells = (name, installed.version or "-", shown, style, Text(note, style="dim"))
+            cells = (self.mark(name), name, installed.version or "-", shown, style, Text(note, style="dim"))
             table.add_row(*cells, key=name)
 
     def show_summary(self) -> None:
@@ -223,6 +278,8 @@ class MainScreen(Screen[None]):
             parts.append("checking latest versions…")
         elif checked := [latest.checked for latest in overview.latest.values() if latest.checked]:
             parts.append(f"checked {since(time.time() - min(checked))}")
+        if self.selected:
+            parts.insert(0, f"{len(self.selected)} selected")
         self.sub_title = " · ".join(parts)
 
     def show_detail(self) -> None:
@@ -260,12 +317,55 @@ class MainScreen(Screen[None]):
 
     # --- keys that only change what's shown
 
+    def action_toggle(self) -> None:
+        if name := self.current():
+            self.selected ^= {name}
+            self.draw()
+            self.table().action_cursor_down()
+
     def action_show_only(self, only: str) -> None:
         self.only = None if self.only == only else only
         self.draw()
 
     def action_refresh(self) -> None:
         self.load(refresh=True)
+
+    # --- keys that change something
+
+    def chosen(self) -> list[str]:
+        """What's selected, or else the row the cursor is on."""
+        if not self.overview:
+            return []
+        current = self.current()
+        return sorted(self.selected) or ([current] if current else [])
+
+    def action_install(self) -> None:
+        if names := self.chosen():
+            self.change(lambda s: as_change("Install", planning.install(dict.fromkeys(names), s), s))
+
+    @work(group="change")
+    async def change(self, plan: Callable[[Session], Change]) -> None:
+        """Plan it and review it. dot's lock is held all the way, so nothing changes under the plan."""
+        if self.changing:
+            return
+
+        def prepare() -> Change:
+            lines: list[str] = []
+            with lines_to(lines.append):
+                change = plan(open_session(self.paths))
+            change.lines = lines
+            return change
+
+        self.changing = True
+        self.sub_title = "working out the plan…"
+        try:
+            with locked(self.paths):
+                await self.app.push_screen_wait(ReviewScreen(await in_thread(prepare)))
+        except (DotError, OSError) as e:
+            self.notify(str(e), severity="error", timeout=15)
+        finally:
+            self.changing = False
+        self.show_summary()
 
 
 class DotApp(App[None]):
@@ -277,6 +377,7 @@ class DotApp(App[None]):
     /* A fixed height, so the table doesn't jump. */
     #detail { height: 9; padding: 0 1; border-top: solid $primary; }
     .-short #detail { height: 5; }
+    #review { padding: 1 2; }
     """
     BINDINGS = [
         Binding("question_mark", "toggle_help", "Keys"),

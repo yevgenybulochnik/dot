@@ -2,23 +2,46 @@
 
 import os
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 GREEN, YELLOW, RED, DIM, BOLD = "32", "33", "31", "2", "1"
 STATUS_COLORS = {"✓": GREEN, "↑": YELLOW, "≠": YELLOW, "?": YELLOW, "✗": RED, "!": RED}
 
 
+_sink: Callable[[str], None] | None = None
+
+
+@contextmanager
+def lines_to(sink: Callable[[str], None]) -> Iterator[None]:
+    """Send everything that would be printed to the interface instead, a line or more at a time."""
+    global _sink
+    before, _sink = _sink, sink
+    try:
+        yield
+    finally:
+        _sink = before
+
+
 def paint(text: str, code: str) -> str:
-    if not text or not sys.stdout.isatty() or os.environ.get("NO_COLOR"):
+    if not text or os.environ.get("NO_COLOR") or not (_sink or sys.stdout.isatty()):
         return text
     return f"\033[{code}m{text}\033[0m"
 
 
 def say(message: str = "") -> None:
-    print(message, flush=True)
+    if _sink:
+        _sink(message)
+    else:
+        print(message, flush=True)
 
 
 def warn(message: str) -> None:
-    print(paint(f"warning: {message}", YELLOW), file=sys.stderr, flush=True)
+    text = paint(f"warning: {message}", YELLOW)
+    if _sink:
+        _sink(text)
+    else:
+        print(text, file=sys.stderr, flush=True)
 
 
 def plural(count: int, word: str) -> str:
