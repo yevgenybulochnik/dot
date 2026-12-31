@@ -13,3 +13,11 @@ def test_packages_go_first(apt, home):
     assert out.index("$ sudo apt install -y extra") < out.index("installing demo 1.1")
     assert (home / "ran").read_text() == "sudo apt install -y extra\n"
     assert "$ sudo" not in apt("install", "demo", "--system", "--yes")  # it's there now
+
+
+def test_nothing_else_happens_when_apt_fails(apt, home):
+    (home / "sudo-fails").touch()
+    out = apt("install", "demo", "--system", "--yes", code=1)
+    assert "dot: sudo apt install -y extra failed, so dot hasn't changed anything" in out
+    assert "sudo apt update" in out
+    assert "installing demo" not in out and not (home / ".local/bin/demo").exists()
