@@ -2,7 +2,7 @@
 
 import json
 
-from fake_github import demo
+from fake_github import NVM, demo
 
 
 def table(out: str) -> list[str]:
@@ -67,3 +67,46 @@ def test_a_list_that_cannot_be_updated(ready, github, paths):
     assert "warning: this is the list from before: GitHub's request limit is used up" in out and "latest" in out
     (paths.cache / "versions.json").write_text("{broken")
     assert "request limit" in ready("versions", "demo", code=1)
+
+
+def test_uv_tools(uv, github):
+    def files(day: str, yanked: bool = False) -> list[dict]:
+        return [{"upload_time": f"{day}T10:00:00", "yanked": yanked}]
+
+    github.pypi_files["lint"] = {  # PyPI doesn't put them in order
+        "1.10": files("2026-03-02"),
+        "1.5": files("2026-04-01"),  # a fix for the older 1.x, after 1.10
+        "1.9": files("2026-02-01"),
+        "1.4": files("2026-01-01", yanked=True),
+        "2.0b1": files("2026-05-01"),
+        "1.3": [],
+        "not-a-version": files("2020-01-01"),
+    }
+    uv("install", "lint", "--yes")
+    assert table(uv("versions", "lint")) == [
+        "1.5      2026-04-01  ✓ installed, latest",
+        "1.10     2026-03-02",
+        "1.9      2026-02-01",
+    ]
+    github.pypi.clear()
+    uv.toml('[tool.other]\nmethod = "uv-tool"\npackage = "other"\n')
+    assert "PyPI has no package other" in uv("versions", "other", code=1)
+
+
+def test_go(dot, github):
+    for version in ("1.28rc1", "1.27.5", "1.26.12"):
+        github.go[f"go{version}"] = b""
+    dot.toml('[tool.go]\nmethod = "download"\nsource = "go"\nbin = ["bin/go"]\nversion_cmd = "go version"\n')
+    assert table(dot("versions", "go"))[-2:] == ["1.27.5   -", "1.26.12  -"]  # go.dev doesn't say when
+
+
+def test_tools_without_versions(dot, repo):
+    dot.toml(
+        NVM + '[tool.plug]\nmethod = "git"\nurl = "https://example.com/plug.git"\n'
+        '[tool.zsh]\nmethod = "system"\n[tool.empty]\nrepo = "me/empty"\nasset = "x.tar.gz"\n'
+    )
+    assert table(dot("versions", "nvm")) == ["1.1      2026-01-01  latest"]
+    out = dot("versions", "plug", code=1)
+    assert "dot: plug follows https://example.com/plug.git, which has no versions to choose from" in out
+    assert "dot: zsh comes from your package manager, so dot can't choose its version" in dot("versions", "zsh", code=1)
+    assert "dot: me/empty has no releases on GitHub" in dot("versions", "empty", code=1)
