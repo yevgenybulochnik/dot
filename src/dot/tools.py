@@ -309,6 +309,7 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
     record.version = plan.version
     if plan.old_version and plan.old_version != plan.version:
         record.previous = plan.old_version
+    method.write_skills(tool, paths)  # not only for a new version: dot.toml may have more of them now
     links, owners, me = [], state.owners(), f"tool {tool.name}"
     for link in method.all_links(tool, paths):
         if owners.get(link.path, me) == me:

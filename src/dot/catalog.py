@@ -65,7 +65,7 @@ class Tool:
     pin: str | None  # stay on this version
     man: tuple[str, ...]  # patterns for the man pages in the release
     completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
-    skills: dict[str, str]  # agent skills: each one's name, and its folder in the release or checkout
+    skills: dict[str, str | dict]  # agent skills: name -> its folder in the files, or {"cmd": a command that prints it}
     source: str  # download: the site dot gets it from
     package: str  # uv-tool: its name on PyPI
     url: str  # git: the repository to clone, following its main branch; or repo, for its release tags
@@ -252,12 +252,12 @@ def _bins(where: str, value: list | dict) -> dict[str, str]:
     return value
 
 
-def _skills(where: str, value: list | dict) -> dict[str, str]:
+def _skills(where: str, value: list | dict) -> dict[str, str | dict]:
     if isinstance(value, list):
         value = {PurePosixPath(path).name: path for path in value}
-    for path in value.values():
-        if path != ".":  # the whole repository is the skill
-            _inside(where, "skills", path)
+    for source in value.values():
+        if isinstance(source, str) and source != ".":  # . when the whole repository is the skill
+            _inside(where, "skills", source)
     return value
 
 

@@ -110,13 +110,20 @@ class Method:
     def skill_links(self, tool: Tool, paths: Paths) -> list[Link]:
         """A link for each skill in each agent's folder, whether this version has that skill or not."""
         files = self.files_of(tool, paths)
-        return [Link(folder / name, files / path) for name, path in tool.skills.items() for folder in paths.skills]
+        return [
+            Link(folder / name, files / (source if isinstance(source, str) else f".dot/skills/{name}"))
+            for name, source in tool.skills.items()
+            for folder in paths.skills
+        ]
+
+    def write_skills(self, tool: Tool, paths: Paths) -> None:
+        """Save the skills that the version in use prints."""
 
     def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
         """Every link for the version in use."""
-        for name, path in tool.skills.items():
-            if not (self.files_of(tool, paths) / path / SKILL).is_file():
-                warn(f"{tool.name} has no skill {name}: there's no {SKILL} in {path}")
+        for name, source in tool.skills.items():
+            if isinstance(source, str) and not (self.files_of(tool, paths) / source / SKILL).is_file():
+                warn(f"{tool.name} has no skill {name}: there's no {SKILL} in {source}")
         skills = [link for link in self.skill_links(tool, paths) if (link.target / SKILL).is_file()]
         return self.command_links(tool, paths) + skills
 

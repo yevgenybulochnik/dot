@@ -24,7 +24,7 @@ from dot import net, system
 from dot.catalog import Tool
 from dot.errors import DotError
 from dot.links import Link
-from dot.methods.base import Asset, Method, Step, folder_of
+from dot.methods.base import SKILL, Asset, Method, Step, folder_of
 from dot.output import say, warn
 from dot.paths import Paths
 from dot.state import ToolRecord
@@ -86,6 +86,20 @@ class Release(Method):
     def command_links(self, tool: Tool, paths: Paths) -> list[Link]:
         current = self.files_of(tool, paths)
         return [Link(paths.bin / name, current / file) for name, file in tool.bins.items()]
+
+    def write_skills(self, tool: Tool, paths: Paths) -> None:
+        files = self.files_of(tool, paths)
+        for name, source in tool.skills.items():
+            file = files / ".dot/skills" / name / SKILL
+            if isinstance(source, str) or file.exists():
+                continue
+            worked, out, error = system.try_run(_own_command(tool, files, source["cmd"]), timeout=30)
+            if worked and out.startswith("---"):  # every skill does, and a version without one may print anything
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(out)
+            else:
+                problem = f"{source['cmd']} didn't print one" if worked else error.splitlines()[0]
+                warn(f"{tool.name} has no skill {name}: {problem}")
 
     def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
         return super().all_links(tool, paths) + _extra_links(tool, paths)
