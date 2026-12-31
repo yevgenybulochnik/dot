@@ -1,11 +1,23 @@
 # What dot manages.
 #   [config.NAME]  files in this folder, linked into place
 #   [tool.NAME]    programs to install
+#
+# links is a table of "path in this folder" = "where to link it". A destination starts
+# with ~/, {config}/ (~/.config) or {data}/ (~/.local/share), and can be a list to link
+# the same file in several places. "folder/*" links each item in the folder on its own,
+# next to whatever else is there.
 
 [config.nvim]
 description = "Neovim settings"
 links = { "nvim" = "{config}/nvim" }
 requires = ["nvim", "ripgrep"]
+
+[config.agents]
+description = "Skills and global instructions for Claude Code, opencode and pi"
+
+[config.agents.links]
+"agents/AGENTS.md" = ["~/.claude/CLAUDE.md", "{config}/opencode/AGENTS.md", "~/.pi/agent/AGENTS.md"]
+"agents/skills/*" = ["~/.claude/skills", "~/.agents/skills"] # opencode and pi read ~/.agents
 
 [tool.nvim]
 description = "Neovim"

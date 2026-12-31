@@ -65,7 +65,14 @@ def remove_link(record: Record, paths: Paths) -> None:
 
 
 def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths: Paths) -> None:
-    """Make every wanted link, moving aside anything in the way that isn't a link dot made."""
+    """Make every wanted link, moving aside anything in the way that isn't a link dot made.
+
+    Links dot made before but no longer wants go first, and what they replaced is put back.
+    """
+    paths_wanted = {link.path for link in wanted}
+    for record in [r for r in records if r.path not in paths_wanted]:
+        remove_link(record, paths)
+        records.remove(record)
     for link in wanted:
         record = next((r for r in records if r.path == link.path), None)
         backup = record.backup if record else None

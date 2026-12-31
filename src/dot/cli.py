@@ -79,17 +79,28 @@ def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
 
 def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
     catalog, state = open_catalog(paths), load_state(paths)
-    statuses = {name: config_status(catalog.configs[name], catalog, state, paths) for name in catalog.configs}
+    names = list(dict.fromkeys(args.names)) or list(catalog.configs)
+    check_configs(names, catalog)
+    statuses = {name: config_status(catalog.configs[name], catalog, state, paths) for name in names}
     rows = []
     for name, status in statuses.items():
         config = catalog.configs[name]
         rows.append([name, status.label, short_destinations(config, paths), status.note])
     if rows:
         print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
-    linked = sum(status.label.startswith("✓") for status in statuses.values())
-    say(paint(f"\n{plural(len(rows), 'config')}, {linked} linked", DIM))
-    for name in sorted(set(state.configs) - set(catalog.configs)):
-        warn(f"{name} is linked but no longer in {FILE_NAME}: dot unlink {name} removes its links")
+    if args.names:
+        for name, status in statuses.items():
+            if status.links:
+                say()
+                say(paint(name, BOLD))
+            for link, how in status.links:
+                source = link.target.relative_to(catalog.folder)
+                say(f"  {paths.tilde(link.path)} -> {source}  {paint(how, GREEN if how == 'linked' else DIM)}")
+    else:
+        linked = sum(status.label.startswith("✓") for status in statuses.values())
+        say(paint(f"\n{plural(len(rows), 'config')}, {linked} linked", DIM))
+        for name in sorted(set(state.configs) - set(catalog.configs)):
+            warn(f"{name} is linked but no longer in {FILE_NAME}: dot unlink {name} removes its links")
     return 0
 
 
@@ -129,6 +140,8 @@ def show_plans(plans: list[LinkPlan], paths: Paths) -> None:
     for plan in plans:
         detail = "already linked" if plan.is_done else short_destinations(plan.config, paths)
         say(f"  link  {plan.config.name:<{width}}  {paint(detail, DIM)}")
+        for path in plan.removes:
+            say(f"        removes {paths.tilde(path)}, which it no longer has")
     if moves := [path for plan in plans for path in plan.moves]:
         say(paint("Moved aside first (dot unlink puts them back)", BOLD))
         for path in moves:
@@ -176,7 +189,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("init", cmd_init, f"choose the folder that has your dotfiles and {FILE_NAME}")
     p.add_argument("folder", metavar="FOLDER")
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
-    add("status", cmd_status, "show which configs are linked")
+    p = add("status", cmd_status, "show which configs are linked, and each link of the ones you name")
+    p.add_argument("names", nargs="*", metavar="CONFIG")
     p = add("link", cmd_link, "link configs into place, moving aside what's there")
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")

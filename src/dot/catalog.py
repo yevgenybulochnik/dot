@@ -54,7 +54,8 @@ class LinkSpec:
     """One line of a config's links."""
 
     source: str  # a path in the dotfiles folder
-    destination: Path
+    each: bool  # written with a trailing /*: link every item in source, not source itself
+    destinations: tuple[Path, ...]
 
 
 @dataclass(frozen=True)
@@ -144,13 +145,16 @@ def _config(name: str, entry: dict, paths: Paths) -> Config:
 
 
 def _link(where: str, source: str, to: object, paths: Paths) -> LinkSpec:
-    if not isinstance(to, str):
+    destinations = [to] if isinstance(to, str) else to
+    if not isinstance(destinations, list) or not all(isinstance(d, str) for d in destinations) or not destinations:
         hint = f' (put "{source}..." in quotes if its name has a dot)' if isinstance(to, dict) else ""
-        raise DotError(f'{where}: "{source}" must link to a path{hint}')
-    path = PurePosixPath(source)
-    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise DotError(f'{where}: "{source}" must link to a path or a list of paths{hint}')
+    path = source.removesuffix("/*")
+    if "*" in path:
+        raise DotError(f'{where}: "{source}" can only use * as a whole last part, like "folder/*"')
+    if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts or not PurePosixPath(path).parts:
         raise DotError(f'{where}: "{source}" must be a path inside the dotfiles folder')
-    return LinkSpec(source, _expand(where, to, paths))
+    return LinkSpec(path, path != source, tuple(_expand(where, d, paths) for d in destinations))
 
 
 def _expand(where: str, text: str, paths: Paths) -> Path:
