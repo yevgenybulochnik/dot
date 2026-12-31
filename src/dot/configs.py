@@ -10,6 +10,8 @@ from dot.paths import Paths
 from dot.state import State, save_state
 from dot.tools import is_installed
 
+ONLY_ONE = "only one of them can be linked"
+
 
 def wanted_links(config: Config, catalog: Catalog, paths: Paths) -> list[Link]:
     """Every link a config asks for. The items of a "folder/*" are looked up each time."""
@@ -68,19 +70,43 @@ def config_status(config: Config, catalog: Catalog, state: State, paths: Paths) 
 
     links = [(link, now(link)) for link in wanted]
     unlinked = [link for link, how in links if how != "linked"]
+    taken = _taken(config, wanted, state.owners(), paths)
     if records is None:
         if not wanted:
             return ConfigStatus("- not linked", "nothing to link: its folder is empty")
         if not unlinked:
             return ConfigStatus("✓ linked", "linked outside dot", links)
+        if shared := taken or _wanted_twice(config, wanted, catalog, paths):
+            return ConfigStatus("- not linked", shared, links)
         in_the_way = [paths.tilde(link.path) for link, how in links if how not in ("linked", "not linked")]
         return ConfigStatus("- not linked", f"{_some(in_the_way)} will be moved aside" if in_the_way else "", links)
     recorded = {(r.path, r.target) for r in records}
     if lost := [paths.tilde(link.path) for link in unlinked if (link.path, link.target) in recorded]:
         return ConfigStatus("! broken", f"{_some(lost)} no longer linked: dot link {name} repairs it", links)
     if recorded != {(link.path, link.target) for link in wanted}:
-        return ConfigStatus("! changed", f"dot link {name} updates its links", links)
+        return ConfigStatus("! changed", taken or f"dot link {name} updates its links", links)
     return ConfigStatus("✓ linked", "", links)
+
+
+def _taken(config: Config, wanted: list[Link], owners: dict[Path, str], paths: Paths) -> str:
+    """Why it can't be linked, if dot already linked something else in one of the same places."""
+    me = f"config {config.name}"
+    for link in wanted:
+        if (owner := owners.get(link.path, me)) != me:
+            return f"{paths.tilde(link.path)} is linked by {owner}: {ONLY_ONE}"
+    return ""
+
+
+def _wanted_twice(config: Config, wanted: list[Link], catalog: Catalog, paths: Paths) -> str:
+    """Which other config links to one of the same places, if any does."""
+    for other in catalog.configs.values():
+        try:
+            theirs = {link.path for link in wanted_links(other, catalog, paths)} if other is not config else set()
+        except DotError:  # its own status says what's wrong
+            continue
+        if both := [paths.tilde(link.path) for link in wanted if link.path in theirs]:
+            return f"config {other.name} links {_some(both)} too: {ONLY_ONE}"
+    return ""
 
 
 def config_note(status: ConfigStatus, needs: list[str]) -> str:
@@ -130,10 +156,9 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
             wanted = {link.path for link in plan.links}
             plan.removes = [r.path for r in records if r.path not in wanted]
             leaving = [path for path in plan.removes if is_dots(path, records)]
+            if taken := _taken(config, plan.links, owners, paths):
+                raise DotError(taken)
             for link in plan.links:
-                owner = owners.get(link.path, me)
-                if owner != me:
-                    raise DotError(f"{paths.tilde(link.path)} is linked by {owner}: only one of them can be linked")
                 if any(folder in leaving for folder in link.path.parents):
                     continue  # its folder is one of dot's own links, about to go
                 _check_destination(link, catalog, paths)
