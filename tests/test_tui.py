@@ -4,7 +4,7 @@ import asyncio
 import threading
 
 import pytest
-from fake_github import DEMO, run
+from fake_github import DEMO, demo, run
 from textual.widgets import DataTable, RichLog, Static
 
 from dot import cli, net
@@ -87,7 +87,7 @@ def tui(paths):
 
 
 @pytest.mark.parametrize("size", [(110, 34), (44, 20)])
-def test_install(ready, tui, home, capsys, size):
+def test_install_and_upgrade(ready, tui, home, github, capsys, size):
     async def steps(s: Screen) -> None:
         assert "- | 1.1 | ✗ missing" in s.rows()["demo"] and "not installed" in s.detail
         assert "install  demo 1.1" in await s.review("i")
@@ -95,6 +95,15 @@ def test_install(ready, tui, home, capsys, size):
         assert "installing demo 1.1" in await s.go() and "done" in s.rows("progress")["tool demo"]
         await s.back()
         assert "1.1 | 1.1 | ✓ latest" in s.rows()["demo"]
+
+        github.release("me/demo", "v1.2", demo("1.2"))
+        await s.press("r")
+        await s.loaded()
+        assert "1.1 | 1.2 | ↑ upgrade" in s.rows()["demo"] and "1 upgrade" in s.main.sub_title
+        assert "upgrade  demo 1.1 -> 1.2" in await s.review("U", "i")
+        await s.go()
+        await s.back()
+        assert run(home) == "demo 1.2" and "✓ latest" in s.rows()["demo"]
 
     capsys.readouterr()
     tui(steps, size)
@@ -123,10 +132,12 @@ def test_nothing_to_change(ready, tui):
     ready("install", "demo", "--yes")
 
     async def steps(s: Screen) -> None:
-        assert "1.1 is already installed" in await s.review("i")
+        assert "1.1 is the latest version" in await s.review("i")
         await s.press("enter")
         assert isinstance(s.app.screen, ReviewScreen)  # there's nothing to go ahead with
         await s.back()
+        await s.press("U")
+        assert "Nothing to upgrade" in s.messages
 
     tui(steps)
 
