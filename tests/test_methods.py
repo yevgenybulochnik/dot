@@ -1,4 +1,4 @@
-"""Tools that aren't GitHub releases: uv tools."""
+"""Tools that aren't GitHub releases: uv tools and git checkouts."""
 
 import os
 import subprocess
@@ -89,3 +89,81 @@ def test_uv_tool_removed_or_changed_behind_dots_back(uv, home):
     uv.toml("")
     uv("uninstall", "lint", "--yes")
     assert not (home / ".local/bin/lint").exists()
+
+
+# --- git --------------------------------------------------------------------------
+
+
+class Repo:
+    """A repository on disk that stands in for one on GitHub."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        folder.mkdir(parents=True)
+        self.git("init", "--quiet", "-b", "main")
+
+    def git(self, *args: str) -> str:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.run(
+            ["git", "-C", self.folder, *who, *args], check=True, capture_output=True, text=True
+        ).stdout
+
+    def commit(self, text: str, tag: str | None = None) -> str:
+        (self.folder / "file").write_text(text)
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", text)
+        if tag:
+            self.git("tag", tag)
+        return self.git("rev-parse", "HEAD")[:7]
+
+
+@pytest.fixture
+def repo(dot, home, tmp_path, github) -> Repo:
+    """https://github.com/me/nvm, with releases v1.0 and v1.1 and a newer commit."""
+    repo = Repo(tmp_path / "repos/me/nvm.git")
+    (home / ".gitconfig").write_text(f'[url "file://{tmp_path}/repos/"]\n\tinsteadOf = {github.url}/\n')
+    repo.commit("one", "v1.0")
+    repo.commit("two", "v1.1")
+    repo.commit("not released")
+    github.release("me/nvm", "v1.1", {})
+    return repo
+
+
+NVM = '[tool.nvm]\nmethod = "git"\nrepo = "me/nvm"\nsetup = \'echo "$PWD" > set-up\'\nelsewhere = ["~/.nvm"]\n'
+
+
+def test_git_release_tags(dot, home, repo):
+    dot.toml(NVM)
+    folder = home / ".local/share/dot/nvm"
+    assert "then its setup" in dot("install", "nvm", "--yes")
+    assert (folder / "file").read_text() == "two" and (folder / "set-up").read_text() == f"{folder}\n"
+    assert "1.1        1.1     ✓ latest" in row(dot, "nvm")
+    (folder / "node").write_text("installed by nvm\n")
+    dot("install", "nvm@1.0", "--yes")
+    assert "1.0        1.1     ↑ upgrade" in row(dot, "nvm")
+    repo.commit("three", "v1.2")
+    dot("install", "nvm@v1.2", "--yes")  # a tag made since the clone
+    assert (folder / "file").read_text() == "three" and (folder / "node").exists()
+    assert "me/nvm has no release 9" in dot("install", "nvm@9", "--yes", code=1)
+    assert "deletes ~/.local/share/dot/nvm and everything in it" in dot("uninstall", "nvm", "--yes")
+    assert not folder.exists()
+
+
+def test_failed_setup_leaves_nothing_behind(dot, home, repo):
+    folder = home / ".local/share/dot/nvm"
+    dot.toml(NVM.replace("echo", "echo no node for you >&2; false; exit 3 #"))
+    assert "its setup failed:\n    no node for you" in dot("install", "nvm", "--yes", code=1)
+    assert not folder.exists() and "✗ missing" in row(dot, "nvm")
+
+
+def test_folder_dot_has_no_record_of_is_never_deleted(dot, home, repo, paths):
+    folder = home / ".local/share/dot/nvm"
+    folder.mkdir(parents=True)
+    (folder / "node").write_text("installed by nvm\n")
+    dot.toml(NVM.replace("echo", "false #"))
+    dot("install", "nvm", "--yes", code=1)
+    assert (folder / "node").exists()  # put back when the install failed
+    dot.toml(NVM)
+    assert "after moving ~/.local/share/dot/nvm aside" in dot("install", "nvm", "--yes")
+    assert [p.read_text() for p in paths.backups.rglob("node")] == ["installed by nvm\n"]
+    assert (folder / "file").read_text() == "two"
