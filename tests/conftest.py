@@ -11,7 +11,8 @@ def home(tmp_path, monkeypatch) -> Path:
     """An empty home folder: no test can reach the real one."""
     home = tmp_path / "home"
     home.mkdir()
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "DOT_DIR"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(home))
     return home
 

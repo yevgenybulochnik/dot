@@ -8,3 +8,13 @@ def test_init_needs_a_folder_with_a_catalog(dot, home, paths):
         == before
         == '# What this machine uses, written by dot.\ndotfiles = "~/dotfiles"\nconfigs = []\n'
     )
+
+
+def test_dot_dir_wins_and_the_current_folder_does_not_matter(dot, home, monkeypatch):
+    other = home / "other"
+    other.mkdir()
+    (other / "dot.toml").write_text('[config.vim]\nlinks = { v = "~/v" }\n')
+    monkeypatch.chdir(other)
+    assert "zsh" in dot("list")
+    monkeypatch.setenv("DOT_DIR", str(other))
+    assert "vim" in dot("list")
