@@ -253,6 +253,13 @@ def cmd_hold(args: argparse.Namespace, paths: Paths) -> int:
     return 0
 
 
+def held_version(tool: Tool, session: Session) -> str | None:
+    """The version a held tool should get on a machine that doesn't have it yet."""
+    if tool.name in session.state.tools or tool.pin or tool.url:
+        return None
+    return session.profile.hold.get(tool.name)
+
+
 def cmd_sync(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         session = open_session(paths)
@@ -269,8 +276,9 @@ def cmd_sync(args: argparse.Namespace, paths: Paths) -> int:
         if not tools and not configs:
             say(f"{paths.tilde(paths.profile)} lists nothing yet: dot install and dot link add to it.")
             return 0
+        requested = {name: held_version(catalog.tools[name], session) for name in tools}
         plans = Plans(
-            [plan for plan in install_plans(dict.fromkeys(tools), session) if plan.action != "keep"],
+            [plan for plan in install_plans(requested, session) if plan.action != "keep"],
             [plan for plan in plan_links(configs, catalog, session.state, paths) if plan.error or not plan.is_done],
         )
         if not plans.tools and not plans.configs:
