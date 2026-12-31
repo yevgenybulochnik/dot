@@ -657,13 +657,14 @@ class MainScreen(Screen[None]):
             change.lines = lines
             return change
 
-        self.changing, ran = True, False
+        self.changing, ran, tried = True, False, False
         self.sub_title = "working out the plan…"
         try:
             with locked(self.paths):
                 change = await in_thread(prepare)
                 answer = await self.app.push_screen_wait(ReviewScreen(change))
                 while answer == "packages":
+                    tried = True
                     before, problem = change, self.install_packages(change)
                     change = await in_thread(prepare)
                     problem = problem or still_missing(change.plans)
@@ -682,6 +683,7 @@ class MainScreen(Screen[None]):
             self.changing = False
         if ran:
             self.selected = {"tools": set(), "configs": set()}
+        if ran or tried:
             self.load()
         self.show_summary()
 
