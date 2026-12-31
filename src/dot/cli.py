@@ -215,14 +215,15 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         latest = latest_versions([catalog.tools[name] for name in unknown], paths)
         plans = plan_installs(requested, names, catalog, installed, latest, state, paths)
         show_installs(plans, paths)
-        changes = [plan for plan in plans if plan.action == "install"]
-        if changes and not confirm("Go ahead?", args.yes):
+        changes = [plan for plan in plans if plan.action in ("install", "relink")]
+        if any(plan.action == "install" or plan.moves for plan in changes) and not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
         backups, failed = new_backups(paths), [plan.tool.name for plan in plans if plan.action == "error"]
         say()
         for plan in changes:
-            say(paint(f"installing {plan.tool.name} {plan.version}", BOLD))
+            label = f"{plan.tool.name} {plan.version}"
+            say(paint(f"{'installing' if plan.action == 'install' else 'linking'} {label}", BOLD))
             try:
                 carry_out(plan, state, backups, paths)
                 say(f"  {paint('done', GREEN)}")

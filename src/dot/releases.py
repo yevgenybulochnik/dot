@@ -95,11 +95,24 @@ def check_version(version: str) -> None:
         raise DotError(f'"{version}" can\'t be used as a version (if its tags have a prefix, set tag_prefix)')
 
 
+def is_complete(tool: Tool, version: str, paths: Paths) -> bool:
+    """Whether this version is the one in use and its commands are there."""
+    folder = folder_of(tool.name, paths)
+    current = folder / "current"
+    return (
+        current.is_symlink()
+        and os.readlink(current) == version
+        and all((folder / version / file).is_file() for file in tool.bins.values())
+    )
+
+
 def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
     """Download, check and unpack a release in a temporary folder, then switch to it."""
     check_version(version)
     folder = folder_of(tool.name, paths)
     folder.mkdir(parents=True, exist_ok=True)
+    for leftover in folder.glob(".new-*"):  # from a run that was killed
+        shutil.rmtree(leftover, ignore_errors=True)
     tmp = Path(tempfile.mkdtemp(prefix=".new-", dir=folder))
     try:
         size = f" ({asset.size / 1e6:.1f} MB)" if asset.size else ""

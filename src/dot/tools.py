@@ -35,7 +35,7 @@ def is_installed(tool: Tool, paths: Paths) -> bool:
 
 @dataclass
 class Installed:
-    source: str  # dot, system, other or missing
+    source: str  # dot, broken (dot's, but damaged), system, other or missing
     version: str | None = None
     note: str = ""
 
@@ -44,6 +44,10 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
     exe = shutil.which(tool.command) if tool.bins else None
     if record := state.tools.get(tool.name):
         ours = paths.bin / tool.command
+        if not releases.is_complete(tool, record.version, paths):
+            return Installed("broken", record.version, f"files are missing: dot install {tool.name} repairs it")
+        if not all(points_to(link.path, link.target) for link in releases.bin_links(tool, paths)):
+            return Installed("broken", record.version, f"its links are missing: dot install {tool.name} repairs it")
         note = ""
         if not exe:
             note = f"{paths.tilde(paths.bin)} is not on PATH"
@@ -78,6 +82,8 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
         return installed.source
     if installed.source == "missing":
         return "✗ missing"
+    if installed.source == "broken":
+        return "! broken"
     if tool.pin and tool.pin != installed.version:
         return "! changed"
     if tool.pin:
@@ -96,7 +102,7 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
 class ToolPlan:
     tool: Tool
     asked: bool  # named by the user, not only required by something else
-    action: str = "keep"  # install, keep, skip (dot can't install it yet) or error
+    action: str = "keep"  # install, relink, keep, skip (dot can't install it yet) or error
     version: str | None = None
     old_version: str | None = None  # the version dot replaces
     asset: releases.Asset | None = None
@@ -118,7 +124,7 @@ def plan_installs(
     def make(name: str) -> ToolPlan:
         plan = ToolPlan(catalog.tools[name], name in requested)
         try:
-            _plan(plan, requested.get(name), installed[name], latest.get(name, Latest()), state)
+            _plan(plan, requested.get(name), installed[name], latest.get(name, Latest()), state, paths)
         except DotError as e:
             plan.action, plan.note = "error", str(e)
         return plan
@@ -127,7 +133,7 @@ def plan_installs(
         plans = list(pool.map(make, names))
     owners = state.owners()
     for plan in plans:
-        if plan.action != "install":
+        if plan.action not in ("install", "relink"):
             continue
         me, record = f"tool {plan.tool.name}", state.tools.get(plan.tool.name)
         for link in releases.bin_links(plan.tool, paths):
@@ -144,7 +150,9 @@ def _in_the_way(link: Link, record: ToolRecord | None) -> bool:
     return occupied(link.path) and not ours
 
 
-def _plan(plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State) -> None:
+def _plan(
+    plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State, paths: Paths
+) -> None:
     tool = plan.tool
     if tool.method not in INSTALLABLE:
         if installed.source == "missing":
@@ -152,8 +160,13 @@ def _plan(plan: ToolPlan, version: str | None, installed: Installed, latest: Lat
         return
     record = state.tools.get(tool.name)
     target = version_of(tool, version) if version else tool.pin
-    if record and not version and target in (None, record.version):
-        plan.version, plan.note = record.version, f"{record.version} is already installed"
+    keep = record and not version and target in (None, record.version)
+    if keep and releases.is_complete(tool, record.version, paths):
+        plan.version = record.version
+        if installed.source == "broken":
+            plan.action, plan.note = "relink", "puts its links back"
+        else:
+            plan.note = f"{record.version} is already installed"
         return
     tag = None
     if not target:
@@ -167,10 +180,11 @@ def _plan(plan: ToolPlan, version: str | None, installed: Installed, latest: Lat
 
 def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None:
     tool = plan.tool
-    releases.install(tool, plan.version, plan.asset, paths)
-    record = state.tools.setdefault(tool.name, ToolRecord(tool.method, plan.version))
-    record.version = plan.version
-    owners = state.owners()
+    if plan.action == "install":
+        releases.install(tool, plan.version, plan.asset, paths)
+        record = state.tools.setdefault(tool.name, ToolRecord(tool.method, plan.version))
+        record.version = plan.version
+    record, owners = state.tools[tool.name], state.owners()
     links = []
     for link in releases.all_links(tool, paths):
         if owners.get(link.path, f"tool {tool.name}") == f"tool {tool.name}":
