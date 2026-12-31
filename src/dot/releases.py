@@ -11,6 +11,7 @@ import gzip
 import lzma
 import os
 import re
+import shlex
 import shutil
 import stat
 import tarfile
@@ -109,6 +110,7 @@ def install(tool: Tool, version: str, asset: Asset, paths: Paths) -> None:
         files = _unpack(tmp / "download", tmp / "files", asset.name, tool)
         for file in tool.bins.values():
             (files / file).chmod(stat.S_IMODE((files / file).stat().st_mode) | 0o755)
+        _write_completions(tool, files)
         if (folder / version).exists():
             (folder / version).rename(tmp / "old")
         files.rename(folder / version)
@@ -169,6 +171,49 @@ def other_versions(name: str, paths: Paths) -> list[str]:
     return [v.name for v in sorted(versions, key=lambda v: v.stat().st_mtime, reverse=True)]
 
 
+# --- links and completions --------------------------------------------------------
+
+
+def _completion_name(shell: str, tool: Tool) -> str:
+    return f"_{tool.command}" if shell == "zsh" else tool.command
+
+
+def _own_command(tool: Tool, files: Path, command: str) -> list[str | Path]:
+    """A command line from dot.toml, run with the program in this release instead of the one on PATH."""
+    program, *args = shlex.split(command)
+    return [files / tool.bins.get(program, program), *args]
+
+
+def _write_completions(tool: Tool, files: Path) -> None:
+    for shell, source in tool.completions.items():
+        if isinstance(source, str):
+            continue
+        worked, out, error = system.try_run(_own_command(tool, files, source["cmd"]), timeout=30)
+        if not worked:
+            warn(f"{tool.name} has no {shell} completions: {error.splitlines()[0]}")
+            continue
+        (files / ".dot").mkdir(exist_ok=True)
+        (files / ".dot" / _completion_name(shell, tool)).write_text(out)
+
+
 def bin_links(tool: Tool, paths: Paths) -> list[Link]:
     current = folder_of(tool.name, paths) / "current"
     return [Link(paths.bin / name, current / file) for name, file in tool.bins.items()]
+
+
+def all_links(tool: Tool, paths: Paths) -> list[Link]:
+    """The links for the version in use: commands, man pages and completions."""
+    current = folder_of(tool.name, paths) / "current"
+    links = bin_links(tool, paths)
+    for pattern in tool.man:
+        for page in sorted(current.glob(pattern)):
+            if section := re.fullmatch(r".+\.(\d)\w*(\.gz)?", page.name):
+                links.append(Link(paths.data / "man" / f"man{section[1]}" / page.name, page))
+    for shell, source in tool.completions.items():
+        name = _completion_name(shell, tool)
+        file = current / (source if isinstance(source, str) else f".dot/{name}")
+        if file.is_file():
+            links.append(Link((paths.zsh_completions if shell == "zsh" else paths.bash_completions) / name, file))
+        elif isinstance(source, str):
+            warn(f"{tool.name} has no {shell} completions: {source} isn't in the release")
+    return links

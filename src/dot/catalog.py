@@ -60,6 +60,8 @@ class Tool:
     os: dict[str, str]  # what the project calls linux and macos in its file names
     arch: dict[str, str]  # and x86_64 and arm64
     tag_prefix: str
+    man: tuple[str, ...]  # patterns for the man pages in the release
+    completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
 
     @property
     def command(self) -> str:
@@ -169,12 +171,21 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     for key in ("os", "arch"):
         if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
             raise DotError(f"{where}: {key} must map names to text in quotes")
-    try:
-        words = shlex.split(entry.get("version_cmd", name))
-    except ValueError as e:
-        raise DotError(f"{where}: can't read the command {entry['version_cmd']}: {e}") from None
-    if not words:
-        raise DotError(f"{where}: version_cmd is empty")
+    for shell, source in entry.get("completions", {}).items():
+        if shell not in ("zsh", "bash"):
+            raise DotError(f"{where}: completions can be for zsh or bash, not {shell}")
+        if not isinstance(source, str) and not (
+            isinstance(source, dict) and list(source) == ["cmd"] and isinstance(source["cmd"], str) and source["cmd"]
+        ):
+            raise DotError(f'{where}: {shell} completions must be a path in the release or {{ cmd = "..." }}')
+    commands = [source["cmd"] for source in entry.get("completions", {}).values() if isinstance(source, dict)]
+    for command in [*commands, entry.get("version_cmd", name)]:
+        try:
+            words = shlex.split(command)
+        except ValueError as e:
+            raise DotError(f"{where}: can't read the command {command}: {e}") from None
+        if not words:
+            raise DotError(f"{where}: version_cmd is empty")
     try:
         regex = re.compile(entry.get("version_regex", r"(\d+\.\d+(?:\.\d+)?)"))
     except re.error as e:
@@ -197,6 +208,8 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         os=entry.get("os", {}),
         arch=entry.get("arch", {}),
         tag_prefix=entry.get("tag_prefix", ""),
+        man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
+        completions=entry.get("completions", {}),
     )
 
 

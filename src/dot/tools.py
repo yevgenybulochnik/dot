@@ -12,7 +12,7 @@ from dot import releases, system
 from dot.catalog import Catalog, Tool
 from dot.errors import DotError
 from dot.links import Link, apply_links, is_dots, occupied, points_to, remove_link
-from dot.output import say
+from dot.output import say, warn
 from dot.paths import Paths
 from dot.state import State, ToolRecord, save_state
 from dot.versions import Latest, compare, version_of
@@ -153,7 +153,14 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
     releases.install(tool, plan.version, plan.asset, paths)
     record = state.tools.setdefault(tool.name, ToolRecord(tool.method, plan.version))
     record.version = plan.version
-    apply_links(releases.bin_links(tool, paths), record.links, backups, paths)
+    owners = state.owners()
+    links = []
+    for link in releases.all_links(tool, paths):
+        if owners.get(link.path, f"tool {tool.name}") == f"tool {tool.name}":
+            links.append(link)
+        else:  # only man pages and completions get here: plan_installs checked the commands
+            warn(f"left {paths.tilde(link.path)} alone: it belongs to {owners[link.path]}")
+    apply_links(links, record.links, backups, paths)
     save_state(state, paths)
 
 

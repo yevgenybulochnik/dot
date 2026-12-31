@@ -39,6 +39,12 @@ class State:
     configs: dict[str, list[Record]] = field(default_factory=dict)
     tools: dict[str, ToolRecord] = field(default_factory=dict)
 
+    def owners(self) -> dict[Path, str]:
+        """Every link dot made, and what it's for: "config zsh" or "tool fzf"."""
+        records = {f"config {name}": links for name, links in self.configs.items()}
+        records |= {f"tool {name}": tool.links for name, tool in self.tools.items()}
+        return {record.path: owner for owner, links in records.items() for record in links}
+
 
 @dataclass
 class Profile:

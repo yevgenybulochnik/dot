@@ -50,6 +50,14 @@ class Paths:
         return self.data / "dot"
 
     @property
+    def zsh_completions(self) -> Path:
+        return self.data / "zsh" / "site-functions"
+
+    @property
+    def bash_completions(self) -> Path:
+        return self.data / "bash-completion" / "completions"
+
+    @property
     def latest_cache(self) -> Path:
         return self.cache / "latest.json"
 
