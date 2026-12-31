@@ -1,5 +1,10 @@
 """System packages with --system, using a sudo and an apt that only act inside the test's home folder."""
 
+import shutil
+
+import pytest
+from fake_github import NVM
+
 
 def test_packages_go_first(apt, home):
     out = apt("install", "demo", "--yes")
@@ -21,3 +26,39 @@ def test_nothing_else_happens_when_apt_fails(apt, home):
     assert "dot: sudo apt install -y extra failed, so dot hasn't changed anything" in out
     assert "sudo apt update" in out
     assert "installing demo" not in out and not (home / ".local/bin/demo").exists()
+
+
+@pytest.fixture
+def answers(monkeypatch) -> list[str]:
+    """What to answer when dot asks. Each answer is used once."""
+    answers: list[str] = []
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: answers.pop(0))
+    return answers
+
+
+def test_saying_no_changes_nothing(apt, home, answers):
+    answers += ["n"]
+    assert "Nothing changed." in apt("install", "demo", "--system")
+    assert not (home / "ran").exists() and not (home / ".local/bin/demo").exists()
+
+
+def test_asks_once_unless_there_is_more_to_do(apt, home, repo, answers, monkeypatch):
+    answers += ["y"]
+    out = apt("install", "demo", "--system")
+    assert "$ sudo apt install extra\n" in out  # apt asks its own question
+    assert out.count("Plan\n") == 1 and (home / ".local/bin/demo").exists()
+
+    # Without git, dot can't plan anything for nvm until apt has installed it.
+    (home / "git").symlink_to(shutil.which("git"))
+    (home / "fake/bash").symlink_to(shutil.which("bash"))
+    monkeypatch.setenv("PATH", f"{home}/fake:{home}/.local/bin")
+    apt.toml(NVM + 'requires = ["git"]\n[tool.git]\nmethod = "system"\napt = "git"\n')
+    answers += ["y", "n"]
+    out = apt("install", "nvm", "--system")
+    assert "nvm: git isn't installed" in out
+    assert "There's more to do now that the system packages are here.\nPlan\n  install  nvm 1.1" in out
+    assert "Nothing else changed." in out and not (home / ".local/share/dot/nvm").exists()
+    (home / "fake/git").unlink()
+    assert "install  nvm 1.1" in apt("install", "nvm", "--system", "--yes")
+    assert (home / ".local/share/dot/nvm/file").read_text() == "two"

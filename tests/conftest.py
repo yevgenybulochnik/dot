@@ -88,7 +88,8 @@ APT = """#!/bin/sh
 # Stands in for apt: every package is a command with the same name.
 for word; do
     case $word in install|-*) continue ;; esac
-    printf '#!/bin/sh\\necho 1.0\\n' > "$HOME/fake/$word" && chmod +x "$HOME/fake/$word"
+    [ "$word" = git ] && /bin/ln -s "$HOME/git" "$HOME/fake/git" && continue
+    printf '#!/bin/sh\\necho 1.0\\n' > "$HOME/fake/$word" && /bin/chmod +x "$HOME/fake/$word"
 done
 """
 
