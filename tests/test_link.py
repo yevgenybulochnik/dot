@@ -132,3 +132,29 @@ def test_folder_link_can_become_a_link_per_item(dot, home):
     assert (home / "s/mine").read_text() == "mine\n"  # put back, since ~/s is a real folder again
     assert (home / "s/one").readlink() == dot.folder / "skills/one"
     assert (dot.folder / "skills/one/SKILL.md").is_file()
+
+
+def test_missing_source_is_an_error_but_other_configs_still_link(dot, home):
+    dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.no]\nlinks = { nope = "~/nope" }\n')
+    assert "nope isn't in ~/dotfiles" in dot("status")
+    assert "Not linked: no" in dot("link", "--all", code=1)
+    assert (home / ".zshrc").is_symlink()
+
+
+def test_failure_puts_the_file_back_and_remembers_the_rest(dot, home, monkeypatch):
+    dot.files("b")
+    dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc", b = "~/b" }\n')
+    (home / ".zshrc").write_text("mine\n")
+    (home / "b").write_text("my b\n")
+    make_symlink = links_module.make_symlink
+
+    def fail_on_b(link):
+        if link.path.name == "b":
+            raise PermissionError("no")
+        make_symlink(link)
+
+    monkeypatch.setattr(links_module, "make_symlink", fail_on_b)
+    assert "failed zsh" in dot("link", "zsh", "--yes", code=1)
+    assert (home / "b").read_text() == "my b\n"
+    dot("unlink", "zsh", "--yes")
+    assert (home / ".zshrc").read_text() == "mine\n"
