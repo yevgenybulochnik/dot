@@ -3,13 +3,13 @@
 import asyncio
 
 import pytest
-from fake_github import DEMO
-from textual.widgets import DataTable, Static
+from fake_github import DEMO, run
+from textual.widgets import DataTable, RichLog, Static
 
 from dot import cli
 from dot.errors import DotError
 from dot.state import load_state, locked
-from dot.tui import DotApp, ReviewScreen, run_tui
+from dot.tui import DotApp, ReviewScreen, RunScreen, run_tui
 
 
 class Screen:
@@ -41,6 +41,15 @@ class Screen:
         await self.pilot.press(*keys)
         await self.until(lambda: isinstance(self.app.screen, ReviewScreen), "the review")
         return str(self.app.screen.query_one("#review Static", Static).content)
+
+    async def go(self) -> str:
+        """Go ahead, and return the log once it's finished."""
+        await self.pilot.press("enter")
+        await self.until(lambda: isinstance(self.app.screen, RunScreen) and self.app.screen.finished, "the run")
+        return self.log()
+
+    def log(self) -> str:
+        return "\n".join(line.text for line in self.app.screen.query_one(RichLog).lines)
 
     async def back(self) -> None:
         await self.pilot.press("escape")
@@ -77,11 +86,14 @@ def tui(paths):
 
 
 @pytest.mark.parametrize("size", [(110, 34), (44, 20)])
-def test_install_shows_its_plan_first(ready, tui, home, capsys, size):
+def test_install(ready, tui, home, capsys, size):
     async def steps(s: Screen) -> None:
         assert "- | 1.1 | ✗ missing" in s.rows()["demo"] and "not installed" in s.detail
         assert "install  demo 1.1" in await s.review("i")
         assert not (home / ".local/bin/demo").exists()
+        assert "installing demo 1.1" in await s.go() and "done" in s.rows("progress")["tool demo"]
+        await s.back()
+        assert "1.1 | 1.1 | ✓ latest" in s.rows()["demo"]
 
     capsys.readouterr()
     tui(steps, size)
@@ -111,6 +123,8 @@ def test_nothing_to_change(ready, tui):
 
     async def steps(s: Screen) -> None:
         assert "1.1 is already installed" in await s.review("i")
+        await s.press("enter")
+        assert isinstance(s.app.screen, ReviewScreen)  # there's nothing to go ahead with
         await s.back()
 
     tui(steps)
@@ -124,6 +138,37 @@ def test_what_dot_did_not_install(dot, tui, home, github):
         assert "system" in s.rows()["sh"] and "nope-dev" in s.rows()["nope"]
         await s.press("j")
         assert "sudo apt install nope-dev" in await s.review("i")
+
+    tui(steps)
+
+
+TWO = DEMO + '[tool.last]\nrepo = "me/demo"\nasset = "demo-*-linux-amd64.tar.gz"\nbin = { last = "demo" }\n'
+
+
+def test_a_failure_shows_and_the_rest_goes_on(ready, tui, home, github):
+    ready.toml(TWO.replace('bin = { last = "demo" }', 'bin = { last = "not-in-it" }'))
+
+    async def steps(s: Screen) -> None:
+        await s.press("space", "space")
+        await s.review("i")
+        log = await s.go()
+        assert "Not installed: last" in log and "not-in-it" in log
+        assert "failed" in s.rows("progress")["tool last"] and "done" in s.rows("progress")["tool demo"]
+
+    tui(steps)
+    assert run(home) == "demo 1.1"
+
+
+def test_a_bug_shows_and_leaves_the_interface_working(ready, tui, monkeypatch):
+    def broken(*args):
+        raise ZeroDivisionError("oops")
+
+    monkeypatch.setattr("dot.run.carry_out", broken)
+
+    async def steps(s: Screen) -> None:
+        await s.review("i")
+        assert "failed: oops" in await s.go()
+        await s.back()
 
     tui(steps)
 
