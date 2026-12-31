@@ -5,6 +5,7 @@ from dot.errors import DotError
 from dot.methods import METHODS
 from dot.output import BOLD, DIM, RED, paint, plural, say
 from dot.paths import Paths
+from dot.run import Progress
 from dot.session import open_catalog
 from dot.state import Profile, State, save_profile
 from dot.tools import uninstall
@@ -42,11 +43,17 @@ def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]
     return [config.name for config in linked if tool in catalog.needed_tools(config)]
 
 
-def carry_out_removal(kind: str, names: list[str], state: State, profile: Profile, paths: Paths) -> list[str]:
+def carry_out_removal(
+    kind: str, names: list[str], state: State, profile: Profile, paths: Paths, progress: Progress | None = None
+) -> list[str]:
     """Returns the ones that failed. What worked is saved, also when it's interrupted."""
-    failed = []
+    progress, failed = progress or Progress(), []
     try:
         for name in names:
+            if progress.stopping:
+                say(f"not removed: {name}")
+                continue
+            progress.update(kind, name, None)
             try:
                 if kind == "tool":
                     uninstall(name, state, paths)
@@ -54,6 +61,7 @@ def carry_out_removal(kind: str, names: list[str], state: State, profile: Profil
                     unlink_config(name, state, paths)
             except (DotError, OSError) as e:
                 failed.append(name)
+                progress.update(kind, name, False)
                 say(f"{paint('failed', RED)} {name}: {e}")
                 continue
             if kind == "tool":
@@ -61,6 +69,7 @@ def carry_out_removal(kind: str, names: list[str], state: State, profile: Profil
                 profile.hold.pop(name, None)
             else:
                 profile.configs = [config for config in profile.configs if config != name]
+            progress.update(kind, name, True)
             say(f"{'uninstalled' if kind == 'tool' else 'unlinked'} {name}")
     finally:
         save_profile(profile, paths)

@@ -28,6 +28,7 @@ from dot.methods import METHODS
 from dot.methods.base import Installed
 from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
+from dot.remove import carry_out_removal, show_removal
 from dot.run import Plans, Progress, carry_out_and_report, show_plans
 from dot.session import Session, open_session
 from dot.state import locked, set_holds
@@ -123,6 +124,17 @@ def as_change(title: str, plans: Plans, session: Session, not_done: str = "Not i
         carry_out_and_report(plans, session, not_done)
     rows = [("tool", plan.tool.name, plan.action) for plan in plans.tools if plan.changes]
     return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress))
+
+
+def as_removal(names: list[str], session: Session) -> Change:
+    state, profile, paths = session.state, session.profile, session.paths
+    names = [name for name in names if name in state.tools]
+    show_removal("tool", names, state, paths)
+    return Change(
+        "Uninstall",
+        [("tool", name, "uninstall") for name in names],
+        lambda progress: carry_out_removal("tool", names, state, profile, paths, progress),
+    )
 
 
 # --- vim keys, on top of the arrow and page keys Textual already has ----------------
@@ -267,6 +279,7 @@ class MainScreen(Screen[None]):
     BINDINGS = [
         Binding("space", "toggle", "Select"),
         Binding("i", "install", "Install/upgrade"),
+        Binding("x", "remove", "Uninstall"),
         Binding("b", "rollback", "Roll back"),
         Binding("H,shift+h", "hold", "Hold"),
         Binding("U,shift+u", "select_upgrades", "Select upgrades"),
@@ -459,6 +472,14 @@ class MainScreen(Screen[None]):
     def action_rollback(self) -> None:
         if names := self.chosen():
             self.change(lambda s: as_change("Roll back", planning.rollback(names, s), s, "Not rolled back"))
+
+    def action_remove(self) -> None:
+        if not (names := self.chosen()):
+            return
+        if not any(name in self.overview.session.state.tools for name in names):
+            self.notify(f"dot didn't install {', '.join(names)}, so it leaves it alone.", severity="warning")
+            return
+        self.change(lambda s: as_removal(names, s))
 
     @work(group="change")
     async def change(self, plan: Callable[[Session], Change]) -> None:
