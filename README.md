@@ -70,6 +70,30 @@ Releases are kept whole in `~/.local/share/dot/NAME/VERSION`, with links to thei
 - **Requests:** GitHub allows 60 an hour without a login. dot uses the token from `GITHUB_TOKEN` or `gh auth login` if there is one.
 - **zsh completions** need `fpath=(~/.local/share/zsh/site-functions $fpath)` in `.zshrc`, before `compinit`.
 
+### Agent skills
+
+A tool can come with skills for coding agents. List them in `skills`, and dot links each one into `~/.claude/skills` for Claude Code and `~/.agents/skills` for opencode and pi:
+
+```toml
+[tool.marimo-pair]
+method = "git"
+repo = "marimo-team/marimo-pair"
+skills = ["skills/marimo-pair"]                # a folder with a SKILL.md
+
+[tool.herdr]
+repo = "herdrdev/herdr"
+asset = "herdr-{os}-{arch}"
+os = { macos = "macos" }
+arch = { arm64 = "aarch64" }
+skills = { herdr = { cmd = "herdr --skill" } } # a command that prints the skill
+```
+
+- **They follow the tool:** upgrading or rolling back changes the skill too, and uninstalling removes it. Set `pin` to stay on a version you've read, as your agents do what a skill says.
+- **`{ NAME = "folder" }`** gives a skill another name. The folder is `"."` when the whole repository is the skill.
+- **A skill of your own with the same name** is moved aside, and `dot uninstall` puts it back.
+- **After changing `skills`** in `dot.toml`, run `dot install NAME` again.
+- **Skills you write yourself** can stay in your dotfiles. Link them with a config, as `agents` does in [`example/dot.toml`](example/dot.toml).
+
 ### System packages
 
 Some tools need a package from the system, like the `libatomic1` that Node.js needs on Linux. dot shows the command for you to run. With `--system`, `dot install` and `dot sync` run it themselves:
