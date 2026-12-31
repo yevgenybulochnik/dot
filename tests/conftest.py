@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from dot import net, system
 from dot.cli import main
 from dot.paths import Paths
 
@@ -14,6 +15,10 @@ def home(tmp_path, monkeypatch) -> Path:
     for var in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "DOT_DIR"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(net, "GITHUB", "http://127.0.0.1:9")  # nor the real GitHub, unless a test sets up its own
+    monkeypatch.setattr(net, "GITHUB_API", "http://127.0.0.1:9")
+    monkeypatch.setattr(system, "OS", "linux")
+    monkeypatch.setattr(system, "ARCH", "x86_64")
     return home
 
 

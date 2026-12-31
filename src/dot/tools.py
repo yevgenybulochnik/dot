@@ -1,17 +1,15 @@
 """Finding out whether a tool is here, whoever installed it."""
 
 import ctypes.util
-import platform
 import shutil
 
+from dot import system
 from dot.catalog import Tool
 from dot.paths import Paths
 
-OS = {"Linux": "linux", "Darwin": "macos"}.get(platform.system(), platform.system().lower())
-
 
 def is_installed(tool: Tool, paths: Paths) -> bool:
-    if tool.only and tool.only != OS:
+    if tool.only and tool.only != system.OS:
         return True  # not needed here
     if tool.lib:
         return ctypes.util.find_library(tool.lib) is not None
