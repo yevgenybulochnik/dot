@@ -215,7 +215,6 @@ def test_github_errors(ready, github, code, message):
 
 
 def test_links_that_fail_can_still_be_undone(ready, home):
-    (home / ".local/share").mkdir(parents=True)
     (home / ".local/share/man").write_text("in the way of the man folder\n")
     assert "failed" in ready("install", "demo", "--yes", code=1)
     ready("uninstall", "demo", "--yes")

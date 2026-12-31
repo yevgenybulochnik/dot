@@ -9,7 +9,7 @@ from pathlib import Path
 
 from dot import planning
 from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
-from dot.completion import ASK, suggest
+from dot.completion import ASK, fpath_hint, save_for_shells, suggest
 from dot.configs import config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.history import FROM_BEFORE, history
@@ -32,8 +32,11 @@ def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
         profile = load_profile(paths)
         profile.dotfiles = paths.tilde(folder)
         save_profile(profile, paths)
+        save_for_shells(paths)
     found = f"{plural(len(catalog.configs), 'config')} and {plural(len(catalog.tools), 'tool')}"
     say(f"dot now uses {paths.tilde(folder / FILE_NAME)}: {found}. See them with dot list.")
+    if hint := fpath_hint(paths):
+        say(hint)
     if os.environ.get("DOT_DIR"):
         warn("DOT_DIR is set, and it's used instead of this folder")
     return 0

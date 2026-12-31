@@ -6,10 +6,10 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from dot import system
 from dot.catalog import Tool
+from dot.completion import fpath_hint
 from dot.configs import LinkPlan, config_status, describe, link_config, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.methods import METHODS
@@ -290,9 +290,8 @@ def show_next_steps(plans: Plans, result: Result, session: Session) -> None:
     new = [plan.tool for plan in result.tools if plan.action in ("install", "adopt")]
     if any(tool.bins for tool in new) and str(paths.bin) not in os.environ.get("PATH", "").split(os.pathsep):
         say(f"{paths.tilde(paths.bin)} isn't on PATH, so add it to find these commands.")
-    if any("zsh" in tool.completions for tool in new) and not _zsh_finds_completions(paths):
-        folder = paths.tilde(paths.zsh_completions)
-        say(f"zsh completions are in {folder}: add that to fpath in .zshrc, before compinit.")
+    if any("zsh" in tool.completions for tool in new) and (hint := fpath_hint(paths)):
+        say(hint)
     configs = [catalog.configs[tool.name] for tool in new if tool.name in catalog.configs]
     linked = [config for config in configs if config_status(config, catalog, state, paths).label.startswith("✓")]
     if unlinked := [config.name for config in configs if config not in linked]:
@@ -312,9 +311,3 @@ def show_next_steps(plans: Plans, result: Result, session: Session) -> None:
         say("To install the system packages, run:")
         for command in how_to_install(list(by_hand.values())):
             say(f"  {command}")
-
-
-def _zsh_finds_completions(paths: Paths) -> bool:
-    """Whether .zshrc mentions the folder. Without a .zshrc there's nobody to tell."""
-    zshrc: Path = paths.home / ".zshrc"
-    return not zshrc.is_file() or paths.zsh_completions.name in zshrc.read_text(errors="replace")
