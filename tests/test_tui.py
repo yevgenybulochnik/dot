@@ -1,14 +1,15 @@
 """The interface, driven with real key presses in a terminal that isn't there."""
 
 import asyncio
+import threading
 
 import pytest
 from fake_github import DEMO, run
 from textual.widgets import DataTable, RichLog, Static
 
-from dot import cli
+from dot import cli, net
 from dot.errors import DotError
-from dot.state import load_state, locked
+from dot.state import load_profile, load_state, locked
 from dot.tui import DotApp, ReviewScreen, RunScreen, run_tui
 
 
@@ -143,6 +144,40 @@ def test_what_dot_did_not_install(dot, tui, home, github):
 
 
 TWO = DEMO + '[tool.last]\nrepo = "me/demo"\nasset = "demo-*-linux-amd64.tar.gz"\nbin = { last = "demo" }\n'
+
+
+def test_stopping_and_quitting_during_a_run(ready, tui, home, monkeypatch, paths):
+    ready.toml(TWO)
+    started, go_on = threading.Event(), threading.Event()
+    download = net.download
+
+    def slow(*args, **kwargs):
+        started.set()
+        go_on.wait(10)
+        return download(*args, **kwargs)
+
+    monkeypatch.setattr(net, "download", slow)
+
+    async def steps(s: Screen) -> None:
+        await s.press("space", "space")
+        await s.review("i")
+        await s.press("enter")
+        await s.until(started.is_set)
+        await s.press("q")
+        assert "Still working" in s.messages and s.app.is_running
+        await s.press("escape")
+        assert "stopping after this one" in s.app.screen.sub_title
+        go_on.set()
+        await s.until(lambda: s.app.screen.finished)
+        assert "Stopped before: last" in s.log()
+        assert "done" in s.rows("progress")["tool demo"] and "waiting" in s.rows("progress")["tool last"]
+        await s.back()
+        assert "✓ latest" in s.rows()["demo"] and "✗ missing" in s.rows()["last"]
+        await s.press("q")
+        await s.until(lambda: not s.app.is_running)
+
+    tui(steps)
+    assert run(home) == "demo 1.1" and load_profile(paths).tools == ["demo"]
 
 
 def test_a_failure_shows_and_the_rest_goes_on(ready, tui, home, github):
