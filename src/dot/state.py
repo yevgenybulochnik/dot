@@ -1,4 +1,4 @@
-"""What dot remembers: state.json (what it linked) and profile.toml (what this machine uses).
+"""What dot remembers: state.json (what it installed and linked) and profile.toml (what this machine uses).
 
 A file that can't be read is an error, never an empty one: saving over it would lose
 the record of what dot linked and where it moved the files that were there before.
@@ -27,14 +27,25 @@ class Record:
 
 
 @dataclass
+class ToolRecord:
+    """A tool dot installed."""
+
+    method: str
+    version: str
+    links: list[Record] = field(default_factory=list)
+
+
+@dataclass
 class State:
     configs: dict[str, list[Record]] = field(default_factory=dict)
+    tools: dict[str, ToolRecord] = field(default_factory=dict)
 
 
 @dataclass
 class Profile:
     dotfiles: str | None = None
     configs: list[str] = field(default_factory=list)
+    tools: list[str] = field(default_factory=list)
 
 
 @contextmanager
@@ -59,13 +70,19 @@ def _replace(path: Path, text: str) -> None:
 def load_state(paths: Paths) -> State:
     file = paths.state_file
     try:
-        configs = json.loads(file.read_text())["configs"]
-        return State({name: [_record(r) for r in config["links"]] for name, config in configs.items()})
+        data = json.loads(file.read_text())
+        return State(
+            {name: [_record(r) for r in config["links"]] for name, config in data["configs"].items()},
+            {
+                name: ToolRecord(tool["method"], tool["version"], [_record(r) for r in tool["links"]])
+                for name, tool in data.get("tools", {}).items()
+            },
+        )
     except FileNotFoundError:
         return State()
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise DotError(
-            f"can't read {paths.tilde(file)}, dot's record of its links ({type(e).__name__}: {e}). "
+            f"can't read {paths.tilde(file)}, dot's record of what it installed and linked ({type(e).__name__}: {e}). "
             "Repair it, or move it away to start a new one."
         ) from None
 
@@ -75,16 +92,20 @@ def _record(data: dict) -> Record:
 
 
 def save_state(state: State, paths: Paths) -> None:
-    configs = {
-        name: {
-            "links": [
-                {"path": str(r.path), "target": str(r.target), "backup": str(r.backup) if r.backup else None}
-                for r in records
-            ]
-        }
-        for name, records in state.configs.items()
+    def links(records: list[Record]) -> list[dict]:
+        return [
+            {"path": str(r.path), "target": str(r.target), "backup": str(r.backup) if r.backup else None}
+            for r in records
+        ]
+
+    data = {
+        "configs": {name: {"links": links(records)} for name, records in state.configs.items()},
+        "tools": {
+            name: {"method": tool.method, "version": tool.version, "links": links(tool.links)}
+            for name, tool in state.tools.items()
+        },
     }
-    _replace(paths.state_file, json.dumps({"configs": configs}, indent=2, sort_keys=True) + "\n")
+    _replace(paths.state_file, json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 def load_profile(paths: Paths) -> Profile:
@@ -95,13 +116,14 @@ def load_profile(paths: Paths) -> Profile:
         return Profile()
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise DotError(f"can't read {paths.tilde(file)}: {e}") from None
-    if unknown := sorted(set(data) - {"dotfiles", "configs"}):
+    if unknown := sorted(set(data) - {"dotfiles", "configs", "tools"}):
         raise DotError(f"{paths.tilde(file)} has an unknown setting: {', '.join(unknown)}")
-    profile = Profile(data.get("dotfiles"), data.get("configs", []))
+    profile = Profile(data.get("dotfiles"), data.get("configs", []), data.get("tools", []))
     if not isinstance(profile.dotfiles, str | None):
         raise DotError(f"{paths.tilde(file)}: dotfiles must be a path in quotes")
-    if not isinstance(profile.configs, list) or not all(isinstance(c, str) for c in profile.configs):
-        raise DotError(f"{paths.tilde(file)}: configs must be a list of names in quotes")
+    for key, names in (("configs", profile.configs), ("tools", profile.tools)):
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise DotError(f"{paths.tilde(file)}: {key} must be a list of names in quotes")
     return profile
 
 
@@ -112,5 +134,6 @@ def save_profile(profile: Profile, paths: Paths) -> None:
     lines = ["# What this machine uses, written by dot."]
     if profile.dotfiles:
         lines.append(f"dotfiles = {quoted(profile.dotfiles)}")
-    lines.append(f"configs = [{', '.join(quoted(c) for c in sorted(set(profile.configs)))}]")
+    for key, names in (("configs", profile.configs), ("tools", profile.tools)):
+        lines.append(f"{key} = [{', '.join(quoted(name) for name in sorted(set(names)))}]")
     _replace(paths.profile, "\n".join(lines) + "\n")

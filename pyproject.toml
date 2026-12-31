@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Install the tools my dotfiles use and link their configs, per user, with no sudo"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "truststore>=0.10.5",
+]
 
 [project.scripts]
 dot = "dot.cli:main"

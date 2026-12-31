@@ -70,7 +70,9 @@ def remove_link(record: Record, paths: Paths) -> None:
         say(f"  put back {paths.tilde(path)}")
 
 
-def apply_links(wanted: list[Link], records: list[Record], dotfiles: Path, backups: Path, paths: Paths) -> None:
+def apply_links(
+    wanted: list[Link], records: list[Record], backups: Path, paths: Paths, dotfiles: Path | None = None
+) -> None:
     """Make every wanted link, moving aside anything in the way that isn't a link dot made.
 
     Links dot made before but no longer wants go first, and what they replaced is put back.
@@ -84,7 +86,7 @@ def apply_links(wanted: list[Link], records: list[Record], dotfiles: Path, backu
         record = next((r for r in records if r.path == link.path), None)
         backup = record.backup if record else None
         if not points_to(link.path, link.target):
-            if is_inside(link.path, dotfiles):
+            if dotfiles and is_inside(link.path, dotfiles):  # moving it aside would move the dotfiles
                 raise DotError(f"{paths.tilde(link.path)} is already inside {paths.tilde(dotfiles)}")
             moved = None
             if occupied(link.path) and not (record and points_to(link.path, record.target)):

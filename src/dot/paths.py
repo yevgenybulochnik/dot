@@ -13,6 +13,7 @@ class Paths:
     config: Path  # ~/.config, for every program
     data: Path  # ~/.local/share, for every program
     state: Path  # dot's own folder: state.json, the lock and the backups
+    bin: Path  # ~/.local/bin, for every program: this is what goes on PATH
 
     @classmethod
     def from_env(cls) -> Paths:
@@ -27,6 +28,7 @@ class Paths:
             config=xdg("XDG_CONFIG_HOME", ".config"),
             data=xdg("XDG_DATA_HOME", ".local/share"),
             state=xdg("XDG_STATE_HOME", ".local/state") / "dot",
+            bin=xdg("XDG_BIN_HOME", ".local/bin"),
         )
 
     @property

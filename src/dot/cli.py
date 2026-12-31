@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from dot.catalog import FILE_NAME, Catalog, load_catalog
@@ -21,6 +22,8 @@ from dot.errors import DotError
 from dot.output import BOLD, DIM, GREEN, RED, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import load_profile, load_state, locked, save_profile
+from dot.tools import ToolPlan, carry_out, plan_installs
+from dot.versions import latest_versions
 
 
 def open_catalog(paths: Paths) -> Catalog:
@@ -114,6 +117,60 @@ def check_configs(names: list[str], catalog: Catalog) -> None:
         raise DotError(f"no such config: {', '.join(unknown)} ({hint})")
 
 
+def check_tools(names: Iterable[str], catalog: Catalog) -> None:
+    if unknown := [name for name in names if name not in catalog.tools]:
+        hint = (
+            f"{unknown[0]} is a config: dot link {unknown[0]}"
+            if unknown[0] in catalog.configs
+            else "dot list shows them"
+        )
+        raise DotError(f"no such tool: {', '.join(unknown)} ({hint})")
+
+
+def new_backups(paths: Paths) -> Path:
+    return paths.backups / time.strftime("%Y%m%d-%H%M%S")
+
+
+def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
+    with locked(paths):
+        catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
+        names = list(catalog.tools) if args.all else list(dict.fromkeys(args.names))
+        if not names:
+            raise DotError("name the tools to install (dot list shows them), or pass --all")
+        check_tools(names, catalog)
+        unknown = [name for name in names if name not in state.tools]
+        latest = latest_versions([catalog.tools[name] for name in unknown])
+        plans = plan_installs(names, catalog, latest, state, paths)
+        show_installs(plans, paths)
+        changes = [plan for plan in plans if plan.action == "install"]
+        if changes and not confirm("Go ahead?", args.yes):
+            say("Nothing changed.")
+            return 0
+        backups = new_backups(paths)
+        say()
+        for plan in changes:
+            say(paint(f"installing {plan.tool.name} {plan.version}", BOLD))
+            carry_out(plan, state, backups, paths)
+            say(f"  {paint('done', GREEN)}")
+        profile.tools += [name for name in names if name in state.tools]
+        save_profile(profile, paths)
+    return 0
+
+
+def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
+    say(paint("Plan", BOLD))
+    labels = {}
+    for plan in plans:
+        labels[plan.tool.name] = f"{plan.tool.name} {plan.version}" if plan.action == "install" else plan.tool.name
+    width = max(map(len, labels.values()))
+    for plan in plans:
+        note = plan.note
+        if plan.asset and plan.action == "install":
+            size = f", {plan.asset.size / 1e6:.1f} MB" if plan.asset.size else ""
+            note = f"{plan.asset.name}{size}"
+        say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint(note, DIM)}")
+
+
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
@@ -126,7 +183,7 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
         if any(plan.moves for plan in plans if not plan.error) and not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
-        backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
+        backups = new_backups(paths)
         done, failed = [], [plan.config.name for plan in plans if plan.error]
         say()
         for plan in plans:
@@ -205,7 +262,9 @@ def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="dot", description="Link the configs in your dotfiles into place.")
+    parser = argparse.ArgumentParser(
+        prog="dot", description="Install the tools your dotfiles use and link their configs, per user, with no sudo."
+    )
     commands = parser.add_subparsers(metavar="COMMAND")
 
     def add(name: str, func, help: str) -> argparse.ArgumentParser:
@@ -222,6 +281,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before moving files aside")
+    p = add("install", cmd_install, "install tools")
+    p.add_argument("names", nargs="*", metavar="TOOL")
+    p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("unlink", cmd_unlink, "remove configs' links and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="CONFIG")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing links")

@@ -165,7 +165,7 @@ def link_config(plan: LinkPlan, catalog: Catalog, state: State, backups: Path, p
     name = plan.config.name
     records = state.configs.setdefault(name, [])
     try:
-        apply_links(plan.links, records, catalog.folder, backups, paths)
+        apply_links(plan.links, records, backups, paths, dotfiles=catalog.folder)
     finally:  # what did get linked is remembered, even if the rest failed
         if not records:
             del state.configs[name]
