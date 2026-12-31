@@ -79,6 +79,32 @@ def github(monkeypatch):
     github.server.server_close()
 
 
+SUDO = """#!/bin/sh
+echo "sudo $*" >> "$HOME/ran"
+[ -f "$HOME/sudo-fails" ] && echo "sudo: a password is required" >&2 && exit 1
+exec "$@"
+"""
+APT = """#!/bin/sh
+# Stands in for apt: every package is a command with the same name.
+for word; do
+    case $word in install|-*) continue ;; esac
+    printf '#!/bin/sh\\necho 1.0\\n' > "$HOME/fake/$word" && chmod +x "$HOME/fake/$word"
+done
+"""
+
+
+@pytest.fixture
+def apt(ready, home, monkeypatch):
+    """dot with a demo that requires the system package extra. What sudo ran is in ~/ran."""
+    (home / "fake").mkdir()
+    for name, text in {"sudo": SUDO, "apt": APT}.items():
+        (home / "fake" / name).write_text(text)
+        (home / "fake" / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{home}/fake:{home}/.local/bin:/usr/bin:/bin")
+    ready.toml(DEMO + 'requires = ["extra"]\n[tool.extra]\nmethod = "system"\napt = "extra"\n')
+    return ready
+
+
 @pytest.fixture
 def ready(dot, github):
     """dot with a catalog that has demo, and releases 1.0 and 1.1 of it."""
