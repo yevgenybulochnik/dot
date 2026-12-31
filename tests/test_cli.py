@@ -36,7 +36,7 @@ def test_empty_catalog_and_wrong_names(dot):
     assert "no such config: nope (dot list shows them)" in dot("link", "nope", code=1)
     assert "name the configs" in dot("link", code=1)
     assert "nope: not linked by dot" in dot("unlink", "nope")
-    dot.toml("[tool.fzf]\n")
+    dot.toml('[tool.fzf]\nmethod = "system"\n')
     assert "fzf" in dot("list")
     assert "0 configs" in dot("status")
     assert "fzf is a tool" in dot("link", "fzf", code=1)

@@ -192,7 +192,7 @@ def test_needs_lists_missing_tools(dot, home, monkeypatch):
     monkeypatch.setenv("PATH", str(home / "bin"))
     dot.toml(
         '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["here", "gone", "plug"]\n'
-        '[tool.here]\n[tool.gone]\n[tool.plug]\nmethod = "git"\nurl = "x"\nelsewhere = ["~/.plug"]\n'
+        '[tool.here]\nmethod = "system"\n[tool.gone]\nmethod = "system"\n[tool.plug]\nmethod = "git"\nurl = "x"\nelsewhere = ["~/.plug"]\n'
     )
     (home / "bin").mkdir()
     (home / "bin/here").write_text("")
