@@ -296,6 +296,19 @@ def test_a_mistake_in_dot_toml_keeps_the_list(ready, tui):
     tui(steps)
 
 
+def test_what_left_dot_toml_is_mentioned(ready, tui):
+    ready("install", "demo", "--yes")
+    ready.toml("")
+
+    async def steps(s: Screen) -> None:
+        assert "dot uninstall demo removes it" in s.messages
+        assert "dot.toml has no tools yet" in s.detail
+        await s.press("i", "x", "space", "H", "b", "u", "l", "i", "n", "x")  # none of them have anything to act on
+        assert "dot.toml has no configs yet" in s.detail and s.app.screen is s.main
+
+    tui(steps)
+
+
 def test_moving_around(dot, tui, github):
     names = [f"t{i:02}" for i in range(40)]
     dot.toml("".join(f'[tool.{name}]\nmethod = "system"\n' for name in names))
