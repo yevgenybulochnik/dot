@@ -2,6 +2,7 @@
 
 import ctypes.util
 import shutil
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -102,7 +103,7 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
 class ToolPlan:
     tool: Tool
     asked: bool  # named by the user, not only required by something else
-    # install, relink, adopt (uv has it: only remember it), keep, skip (dot can't install it) or error
+    # install, upgrade, relink, adopt (uv has it: only remember it), keep, skip (dot can't install it) or error
     action: str = "keep"
     version: str | None = None
     old_version: str | None = None  # the version dot replaces
@@ -111,8 +112,12 @@ class ToolPlan:
     moves: list[Path] = field(default_factory=list)
 
     @property
+    def installs(self) -> bool:
+        return self.action in ("install", "upgrade")
+
+    @property
     def changes(self) -> bool:
-        return self.action in ("install", "relink", "adopt")
+        return self.installs or self.action in ("relink", "adopt")
 
 
 def plan_installs(
@@ -126,19 +131,42 @@ def plan_installs(
 ) -> list[ToolPlan]:
     """A plan for each tool in names. requested has the ones asked for, with the version if one was given."""
 
-    def make(name: str) -> ToolPlan:
-        plan = ToolPlan(catalog.tools[name], name in requested)
+    def fill(plan: ToolPlan) -> None:
+        name = plan.tool.name
+        _plan_install(plan, requested.get(name), installed[name], latest.get(name, Latest()), state, paths)
+
+    return _make_plans([ToolPlan(catalog.tools[name], name in requested) for name in names], fill, state, paths)
+
+
+def plan_upgrades(
+    tools: list[Tool],
+    asked: bool,
+    installed: dict[str, Installed],
+    latest: dict[str, Latest],
+    state: State,
+    paths: Paths,
+) -> list[ToolPlan]:
+    def fill(plan: ToolPlan) -> None:
+        name = plan.tool.name
+        _plan_upgrade(plan, installed[name], latest.get(name, Latest()), state, paths)
+
+    return _make_plans([ToolPlan(tool, asked) for tool in tools], fill, state, paths)
+
+
+def _make_plans(plans: list[ToolPlan], fill: Callable[[ToolPlan], None], state: State, paths: Paths) -> list[ToolPlan]:
+    """Fill in each plan, several at a time as they ask GitHub, then see what's in the way of their links."""
+
+    def make(plan: ToolPlan) -> None:
         try:
-            _plan(plan, requested.get(name), installed[name], latest.get(name, Latest()), state, paths)
+            fill(plan)
         except DotError as e:
             plan.action, plan.note = "error", str(e)
-        return plan
 
     with ThreadPoolExecutor(8) as pool:
-        plans = list(pool.map(make, names))
+        list(pool.map(make, plans))
     owners = state.owners()
     for plan in plans:
-        if plan.action not in ("install", "relink"):
+        if not plan.changes:
             continue
         me, record = f"tool {plan.tool.name}", state.tools.get(plan.tool.name)
         for link in METHODS[plan.tool.method].command_links(plan.tool, paths):
@@ -155,7 +183,7 @@ def _in_the_way(link: Link, record: ToolRecord | None) -> bool:
     return occupied(link.path) and not ours
 
 
-def _plan(
+def _plan_install(
     plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State, paths: Paths
 ) -> None:
     tool, method, record = plan.tool, METHODS[plan.tool.method], state.tools.get(plan.tool.name)
@@ -178,6 +206,8 @@ def _plan(
     if installed.source == "uv":
         now = installed.version
     target = method.version_of(tool, version) if version else tool.pin
+    if version and tool.pin and target != tool.pin:
+        raise DotError(f"dot.toml pins it to {tool.pin}: change the pin to install another version")
     if now and not version and target in (None, now):
         plan.version = now
         if not record:
@@ -197,9 +227,40 @@ def _plan(
     plan.old_version = now or (record.version if record else None)
 
 
+def _plan_upgrade(plan: ToolPlan, installed: Installed, latest: Latest, state: State, paths: Paths) -> None:
+    tool, record = plan.tool, state.tools.get(plan.tool.name)
+    if not record:
+        if installed.source == "missing":
+            plan.note = f"not installed: dot install {tool.name}"
+        else:
+            plan.note = installed.note or "not installed by dot"
+        return
+    if installed.source == "broken":
+        raise DotError(installed.note)
+    if tool.pin:
+        plan.note = f"pinned to {tool.pin} in dot.toml"
+        if tool.pin != installed.version:
+            plan.note += f": dot install {tool.name} switches to it"
+        return
+    if latest.error or not latest.version:
+        raise DotError(f"can't find the latest version: {latest.error or 'it has not been checked'}")
+    order = compare(tool, installed.version, latest.version)
+    if order == "same":
+        plan.note = f"{installed.version} is the latest version"
+    elif order == "differs":
+        plan.note = (
+            f"can't tell whether {latest.version} is newer than {installed.version}: "
+            f"dot install {tool.name}@{latest.version} switches to it"
+        )
+    else:
+        plan.step = METHODS[tool.method].prepare(tool, latest.version, latest.tag, record, paths)
+        plan.action, plan.version, plan.note = "upgrade", latest.version, plan.step.detail
+        plan.old_version = installed.version
+
+
 def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None:
     tool, method = plan.tool, METHODS[plan.tool.method]
-    if plan.action == "install":
+    if plan.installs:
         plan.version = method.install(tool, plan.step, backups, paths)
     record = state.tools.setdefault(tool.name, method.record(tool, plan.version))
     record.version = plan.version
@@ -213,7 +274,7 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
         apply_links(links, record.links, backups, paths)
     finally:  # what did get installed and linked is remembered, even if the rest failed
         save_state(state, paths)
-    if plan.action == "install" and (problem := method.problem_running(tool, paths)):
+    if plan.installs and (problem := method.problem_running(tool, paths)):
         warn(f"{tool.name} is installed but doesn't run: {problem}")
 
 

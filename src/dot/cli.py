@@ -21,6 +21,7 @@ from dot.tools import (
     ToolPlan,
     detect_all,
     plan_installs,
+    plan_upgrades,
     tool_status,
     uninstall,
 )
@@ -201,6 +202,26 @@ def install_plans(requested: dict[str, str | None], session: Session, deps: bool
     return plan_installs(requested, names, catalog, installed, latest_versions(unknown, paths), state, paths)
 
 
+def cmd_upgrade(args: argparse.Namespace, paths: Paths) -> int:
+    with locked(paths):
+        session = open_session(paths)
+        catalog, state = session.catalog, session.state
+        if not args.names and not args.all:
+            raise DotError("name the tools to upgrade (dot outdated shows them), or pass --all")
+        check_tools(args.names, catalog)
+        tools = [tool for name, tool in catalog.tools.items() if name in (state.tools if args.all else args.names)]
+        installed = detect_all(tools, state, paths)
+        latest = latest_versions([tool for tool in tools if tool.name in state.tools], paths, refresh=True)
+        plans = plan_upgrades(tools, not args.all, installed, latest, state, paths)
+        # With --all, only what upgrades (or can't): the rest is up to date.
+        shown = [p for p in plans if not args.all or p.action != "keep"]
+        if shown:
+            code = run_plans(Plans(tools=shown), session, args.yes, not_done="Not upgraded")
+        if not any(plan.changes for plan in plans):
+            say("Nothing to upgrade.")
+        return code if shown else 0
+
+
 def linked_configs_that_need(tool: str, state: State, paths: Paths) -> list[str]:
     try:
         catalog = open_catalog(paths)
@@ -325,6 +346,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
     p.add_argument("--no-deps", action="store_true", help="leave out the tools these require")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
+    p = add("upgrade", cmd_upgrade, "upgrade tools dot installed, except pinned ones")
+    p.add_argument("names", nargs="*", metavar="TOOL")
+    p.add_argument("--all", action="store_true", help="every tool with a newer version")
+    p.add_argument("-y", "--yes", action="store_true", help="don't ask before upgrading")
     p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before removing them")

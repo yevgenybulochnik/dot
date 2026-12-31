@@ -70,7 +70,9 @@ class Git(Method):
             raise DotError(f"it follows {tool.url}, which has no versions to choose from")
         folder = folder_of(tool.name, paths)
         if record and self._version_at(tool, folder):
-            return Step(version, f"git checkout in {paths.tilde(folder)}", exact=not latest)
+            return Step(
+                version, f"git {'checkout' if tool.repo else 'pull'} in {paths.tilde(folder)}", exact=not latest
+            )
         detail = f"git clone {_url(tool)}"
         if folder.exists():
             detail += f", after moving {paths.tilde(folder)} aside (it isn't a checkout dot knows)"
@@ -82,9 +84,11 @@ class Git(Method):
         folder = folder_of(tool.name, paths)
         if step.clone:
             self._clone(tool, step.version, folder, backups, paths)
-        else:
+        elif tool.repo:
             _git("-C", folder, "fetch", "--quiet", "--tags", "--force", timeout=600)
             self._check_out(tool, step.version, folder)
+        else:
+            _git("-C", folder, "pull", "--quiet", "--ff-only", timeout=600)
         return self._version_at(tool, folder) or step.version
 
     def _clone(self, tool: Tool, version: str, folder: Path, backups: Path, paths: Paths) -> None:

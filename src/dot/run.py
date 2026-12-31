@@ -33,7 +33,7 @@ class Plans:
     @property
     def needs_a_yes(self) -> bool:
         """Links with nothing in their way are made without asking."""
-        return any(plan.action == "install" or plan.moves for plan in self.tools if plan.changes) or any(
+        return any(plan.installs or plan.moves for plan in self.tools if plan.changes) or any(
             plan.moves for plan in self.configs if not plan.error
         )
 
@@ -57,7 +57,7 @@ def confirm(question: str, yes: bool) -> bool:
         return False
 
 
-def run_plans(plans: Plans, session: Session, yes: bool) -> int:
+def run_plans(plans: Plans, session: Session, yes: bool, not_done: str = "Not installed") -> int:
     """The whole flow for the command line. Returns the exit code."""
     show_plans(plans, session.paths)
     if plans.needs_a_yes and not confirm("Go ahead?", yes):
@@ -67,7 +67,7 @@ def run_plans(plans: Plans, session: Session, yes: bool) -> int:
     result = carry_out_plans(plans, session)
     show_next_steps(plans, result, session)
     if result.failed_tools:
-        say(paint(f"Not installed: {', '.join(result.failed_tools)}", RED))
+        say(paint(f"{not_done}: {', '.join(result.failed_tools)}", RED))
     if result.failed_configs:
         say(paint(f"Not linked: {', '.join(result.failed_configs)}", RED))
     return 1 if result.failed_tools or result.failed_configs else 0
@@ -81,7 +81,7 @@ def show_plans(plans: Plans, paths: Paths) -> None:
     lines: list[tuple[str, str, str]] = []  # action, name, note
     for plan in plans.tools:
         name = plan.tool.name
-        if plan.action == "install":
+        if plan.installs:
             name += f" {plan.old_version} -> {plan.version}" if plan.old_version else f" {plan.version}"
         # A tool that's here some other way only gets a line if it was asked for.
         if plan.note or plan.asked:
@@ -108,6 +108,8 @@ def show_plans(plans: Plans, paths: Paths) -> None:
 
 # --- doing it ---------------------------------------------------------------------
 
+DOING = {"install": "installing", "upgrade": "upgrading"}
+
 
 def carry_out_plans(plans: Plans, session: Session) -> Result:
     """Tools first, then configs. One failure doesn't stop the rest, and state is saved after each."""
@@ -120,7 +122,7 @@ def carry_out_plans(plans: Plans, session: Session) -> Result:
     for plan in plans.tools:
         if not plan.changes:
             continue
-        say(paint(f"{'installing' if plan.action == 'install' else 'updating'} {plan.tool.name} {plan.version}", BOLD))
+        say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {plan.version}", BOLD))
         try:
             carry_out(plan, state, backups, paths)
         except (DotError, OSError) as e:
