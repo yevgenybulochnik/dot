@@ -4,6 +4,8 @@ import functools
 import hashlib
 import http.client
 import json
+import os
+import shutil
 import ssl
 import urllib.error
 import urllib.parse
@@ -13,6 +15,7 @@ from pathlib import Path
 import truststore
 
 from dot.errors import DotError
+from dot.system import try_run
 
 GITHUB = "https://github.com"
 GITHUB_API = "https://api.github.com"
@@ -37,8 +40,10 @@ def _opener(follow: bool) -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(https, *([] if follow else [_KeepRedirect()]))
 
 
-def _open(url: str, *, method: str = "GET", follow: bool = True):
+def _open(url: str, *, method: str = "GET", token: str | None = None, follow: bool = True):
     request = urllib.request.Request(url, method=method, headers={"User-Agent": "dot"})
+    if token:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")  # never sent on to another host
     host = urllib.parse.urlsplit(url).hostname
     try:
         return _opener(follow).open(request, timeout=TIMEOUT)
@@ -51,6 +56,17 @@ def _open(url: str, *, method: str = "GET", follow: bool = True):
         raise DotError(f"can't reach {host}: {e.reason}") from None
     except (OSError, http.client.HTTPException) as e:
         raise DotError(f"can't reach {host}: {e}") from None
+
+
+def github_token() -> str | None:
+    """Optional: GitHub allows more API requests with one."""
+    for var in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if token := os.environ.get(var):
+            return token
+    if shutil.which("gh"):
+        worked, out, _ = try_run(["gh", "auth", "token"], timeout=5)
+        return out.strip() or None if worked else None
+    return None
 
 
 def latest_tag(repo: str) -> str:
@@ -66,11 +82,15 @@ def release_assets(repo: str, tag: str) -> list[dict] | None:
     """The files of a release, or None if there's no release with that tag."""
     url = f"{GITHUB_API}/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
     try:
-        with _open(url) as response:
+        with _open(url, token=github_token()) as response:
             return json.load(response)["assets"]
     except HttpError as e:
         if e.code == 404:
             return None
+        if e.code == 401:
+            raise DotError("GitHub refused your token: check GITHUB_TOKEN, or run gh auth login") from None
+        if e.code in (403, 429):
+            raise DotError("GitHub's request limit is used up: run gh auth login or set GITHUB_TOKEN") from None
         raise
     except (OSError, http.client.HTTPException, ValueError) as e:
         raise DotError(f"can't read the release {tag} of {repo}: {e}") from None
