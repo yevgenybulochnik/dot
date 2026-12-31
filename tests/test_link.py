@@ -1,3 +1,5 @@
+import os
+
 from dot import links as links_module
 
 
@@ -36,3 +38,29 @@ def test_saying_no_changes_nothing(dot, home, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _: "n")
     assert "Nothing changed" in dot("link", "zsh")
     assert not (home / ".zshrc").is_symlink()
+
+
+def test_relative_link_made_by_hand_counts_as_linked(dot, home):
+    os.symlink("dotfiles/.zshrc", home / ".zshrc")
+    assert "linked outside dot" in state_of(dot, "zsh")
+    assert "moved" not in dot("link", "zsh")
+    assert os.readlink(home / ".zshrc") == "dotfiles/.zshrc"
+
+
+def test_link_the_user_repointed_is_kept_as_a_backup(dot, home):
+    dot("link", "zsh")
+    (home / ".zshrc").unlink()
+    (home / ".zshrc").symlink_to(home / "other")
+    assert "! broken" in state_of(dot, "zsh")
+    dot("link", "zsh", "--yes")
+    assert (home / ".zshrc").readlink() == dot.folder / ".zshrc"
+    dot("unlink", "zsh", "--yes")
+    assert (home / ".zshrc").readlink() == home / "other"
+
+
+def test_unlink_leaves_a_file_that_replaced_the_link(dot, home):
+    dot("link", "zsh")
+    (home / ".zshrc").unlink()
+    (home / ".zshrc").write_text("written by some app\n")
+    assert "isn't dot's link any more" in dot("unlink", "zsh", "--yes")
+    assert (home / ".zshrc").read_text() == "written by some app\n"
