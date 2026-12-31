@@ -1,3 +1,11 @@
+from dot.cli import main
+
+
+def test_asks_for_init_first(home, capsys):
+    assert main(["status"]) == 1
+    assert "dot init ~/dotfiles" in capsys.readouterr().err
+
+
 def test_init_needs_a_folder_with_a_catalog(dot, home, paths):
     before = paths.profile.read_text()
     assert "isn't a folder" in dot("init", str(home / "nope"), code=1)
@@ -18,3 +26,7 @@ def test_dot_dir_wins_and_the_current_folder_does_not_matter(dot, home, monkeypa
     assert "zsh" in dot("list")
     monkeypatch.setenv("DOT_DIR", str(other))
     assert "vim" in dot("list")
+
+
+def test_no_command_shows_status(dot):
+    assert dot() == dot("status")
