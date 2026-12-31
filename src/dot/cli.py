@@ -77,8 +77,8 @@ def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
 
 
 def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
-    catalog = open_catalog(paths)
-    statuses = {name: config_status(catalog.configs[name], catalog, paths) for name in catalog.configs}
+    catalog, state = open_catalog(paths), load_state(paths)
+    statuses = {name: config_status(catalog.configs[name], catalog, state, paths) for name in catalog.configs}
     rows = []
     for name, status in statuses.items():
         config = catalog.configs[name]

@@ -27,7 +27,8 @@ class ConfigStatus:
     links: list[tuple[Link, str]] = field(default_factory=list)  # each link, and how it is now
 
 
-def config_status(config: Config, catalog: Catalog, paths: Paths) -> ConfigStatus:
+def config_status(config: Config, catalog: Catalog, state: State, paths: Paths) -> ConfigStatus:
+    name, records = config.name, state.configs.get(config.name)
     wanted = wanted_links(config, catalog)
 
     def now(link: Link) -> str:
@@ -39,10 +40,14 @@ def config_status(config: Config, catalog: Catalog, paths: Paths) -> ConfigStatu
 
     links = [(link, now(link)) for link in wanted]
     unlinked = [link for link, how in links if how != "linked"]
-    if not unlinked:
-        return ConfigStatus("✓ linked", "", links)
-    in_the_way = [paths.tilde(link.path) for link, how in links if how not in ("linked", "not linked")]
-    return ConfigStatus("- not linked", f"{_some(in_the_way)} will be moved aside" if in_the_way else "", links)
+    if records is None:
+        if not unlinked:
+            return ConfigStatus("✓ linked", "linked outside dot", links)
+        in_the_way = [paths.tilde(link.path) for link, how in links if how not in ("linked", "not linked")]
+        return ConfigStatus("- not linked", f"{_some(in_the_way)} will be moved aside" if in_the_way else "", links)
+    if lost := [paths.tilde(link.path) for link in unlinked]:
+        return ConfigStatus("! broken", f"{_some(lost)} no longer linked: dot link {name} repairs it", links)
+    return ConfigStatus("✓ linked", "", links)
 
 
 def _some(items: list[str], most: int = 2) -> str:

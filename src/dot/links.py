@@ -5,7 +5,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from dot.output import say
+from dot.output import say, warn
 from dot.paths import Paths
 from dot.state import Record
 
@@ -20,8 +20,14 @@ def occupied(path: Path) -> bool:
     return path.is_symlink() or path.exists()
 
 
+def real_place(path: Path) -> Path:
+    """Where a path really is, following links in its folder but not the path itself."""
+    return Path(os.path.realpath(path.parent), path.name)
+
+
 def points_to(path: Path, target: Path) -> bool:
-    return path.is_symlink() and path.readlink() == target
+    """Whether path is a link to target, however the link is written (relative, or through another link)."""
+    return path.is_symlink() and real_place(path.parent / os.readlink(path)) == real_place(target)
 
 
 def make_symlink(link: Link) -> None:
@@ -44,10 +50,14 @@ def move_aside(path: Path, backups: Path, paths: Paths) -> Path:
 
 
 def remove_link(record: Record, paths: Paths) -> None:
-    """Remove a link dot made and put back what it replaced."""
+    """Remove a link dot made and put back what it replaced; leave anything else that's there now."""
     path, backup = record.path, record.backup
-    if occupied(path):
+    if points_to(path, record.target):
         path.unlink()
+    elif occupied(path):
+        kept = f" (what dot moved aside is still at {paths.tilde(backup)})" if backup else ""
+        warn(f"left {paths.tilde(path)} alone: it isn't dot's link any more{kept}")
+        return
     if backup and occupied(backup):
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(backup, path)
@@ -64,6 +74,8 @@ def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths:
             if occupied(link.path):
                 moved = move_aside(link.path, backups, paths)
             make_symlink(link)
+            if moved and backup and occupied(backup):
+                say(f"  an earlier copy is still at {paths.tilde(backup)}")
             backup = moved or backup
         if record:
             record.target, record.backup = link.target, backup
