@@ -27,7 +27,7 @@ from dot.errors import DotError
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
 from dot.methods.base import Installed
-from dot.methods.packages import install_command
+from dot.methods.packages import install_command, package_of
 from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
 from dot.remove import carry_out_removal, show_removal
@@ -123,8 +123,17 @@ class Change:
     title: str
     rows: list[tuple[str, str, str]]  # tool or config, its name, and what will happen to it
     carry_out: Callable[[Progress], object]
-    packages: list[str] = field(default_factory=list)  # the command that installs the system packages it needs
+    plans: Plans = field(default_factory=Plans)
     lines: list[str] = field(default_factory=list)  # what the commands would print before asking
+
+    @property
+    def packages(self) -> list[str]:
+        """The command that installs the system packages it needs."""
+        return install_command(self.plans.system)
+
+    @property
+    def package_names(self) -> str:
+        return ", ".join(tool.name for tool in self.plans.system if package_of(tool))
 
 
 def as_change(title: str, plans: Plans, session: Session, not_done: str = "Not installed") -> Change:
@@ -136,7 +145,7 @@ def as_change(title: str, plans: Plans, session: Session, not_done: str = "Not i
         carry_out_and_report(plans, session, not_done)
     rows = [("tool", plan.tool.name, plan.action) for plan in plans.tools if plan.changes]
     rows += [("config", plan.config.name, "link") for plan in plans.configs if not plan.error and not plan.is_done]
-    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress), packages)
+    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, not_done, progress), plans)
 
 
 def as_removal(kind: str, names: list[str], session: Session) -> Change:
@@ -197,7 +206,8 @@ class ReviewScreen(Screen[str]):
     BINDINGS = [
         Binding("enter", "go", "Go ahead", priority=True),
         Binding("enter", "go_without", "Go ahead without them", priority=True),
-        Binding("S,shift+s", "dismiss('packages')", "Go ahead with them", priority=True),
+        Binding("S,shift+s", "packages_first", "Go ahead with them", priority=True),
+        Binding("S,shift+s", "packages_only", "Install them", priority=True),
         Binding("escape", "dismiss('')", "Back", priority=True),
     ]
 
@@ -216,14 +226,20 @@ class ReviewScreen(Screen[str]):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         rows, packages = bool(self.change.rows), bool(self.change.packages)
-        if action == "dismiss" and parameters == ("packages",):
-            return packages
-        return {"go": rows and not packages, "go_without": rows and packages}.get(action, True)
+        return {
+            "go": rows and not packages,
+            "go_without": rows and packages,
+            "packages_first": rows and packages,
+            "packages_only": packages and not rows,
+        }.get(action, True)
 
     def action_go(self) -> None:
         self.dismiss("go")
 
-    action_go_without = action_go
+    def action_packages_first(self) -> None:
+        self.dismiss("packages")
+
+    action_go_without, action_packages_only = action_go, action_packages_first
 
 
 class ScreenProgress(Progress):
@@ -640,8 +656,10 @@ class MainScreen(Screen[None]):
                 if answer == "packages":
                     with self.app.suspend():
                         install_packages(change.packages)
+                    self.notify(f"Installed {change.package_names}")
                     change = await in_thread(prepare)
-                if ran := bool(answer):
+                ran = bool(answer)
+                if answer and change.rows:
                     await self.app.push_screen_wait(RunScreen(change))
         except (DotError, OSError) as e:
             self.notify(str(e), severity="error", timeout=15)
