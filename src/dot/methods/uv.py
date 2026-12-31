@@ -30,6 +30,9 @@ class UvTool(Method):
     def fetch_latest(self, tool: Tool) -> str:
         return net.pypi_latest(_name(tool.package))
 
+    def notes_url(self, tool: Tool, tag: str | None) -> str:
+        return f"https://pypi.org/project/{_name(tool.package)}/#history"
+
     def find(self, tool: Tool, paths: Paths) -> Installed:
         if version := self._versions().get(_name(tool.package)):
             return Installed("uv", version, f"installed with uv: dot install {tool.name} to manage it here")

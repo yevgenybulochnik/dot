@@ -72,6 +72,10 @@ def github_token() -> str | None:
     return None
 
 
+def release_page(repo: str, tag: str | None) -> str:
+    return f"{GITHUB}/{repo}/releases" + (f"/tag/{tag}" if tag else "")
+
+
 def latest_tag(repo: str) -> str:
     """The latest release's tag, from where github.com/.../releases/latest redirects: no API request, so no limit."""
     with _open(f"{GITHUB}/{repo}/releases/latest", method="HEAD", follow=False) as response:

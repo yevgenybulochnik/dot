@@ -43,6 +43,11 @@ class Git(Method):
     def version_of(self, tool: Tool, tag: str) -> str:
         return version_of(tool, tag) if tool.repo else tag[:SHORT]
 
+    def notes_url(self, tool: Tool, tag: str | None) -> str | None:
+        if tool.repo:
+            return net.release_page(tool.repo, tag)
+        return tool.url.removesuffix(".git") if tool.url.startswith("https://") else None
+
     def find(self, tool: Tool, paths: Paths) -> Installed:
         for folder in tool.elsewhere:
             if folder.is_dir():

@@ -21,13 +21,17 @@ class Latest:
     error: str = ""  # why the last check failed; version is then from an earlier one, if any
 
 
+def is_fresh(checked: float | None) -> bool:
+    return checked is not None and 0 <= time.time() - checked < MAX_AGE
+
+
 def latest_versions(tools: list[Tool], paths: Paths, refresh: bool = False, offline: bool = False) -> dict[str, Latest]:
     """Tools dot can't check, like system packages, aren't in the result."""
     sources = {tool.name: source for tool in tools if (source := METHODS[tool.method].source(tool))}
     cache, now = _load(paths), time.time()
 
     def fresh(source: str) -> bool:
-        return source in cache and 0 <= now - cache[source]["checked"] < MAX_AGE
+        return source in cache and is_fresh(cache[source]["checked"])
 
     todo = {sources[t.name]: t for t in tools if t.name in sources and (refresh or not fresh(sources[t.name]))}
     errors: dict[str, str] = {}

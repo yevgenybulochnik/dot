@@ -58,6 +58,10 @@ class Method:
     def version_of(self, tool: Tool, tag: str) -> str:
         return tag
 
+    def notes_url(self, tool: Tool, tag: str | None) -> str | None:
+        """A web page about its versions."""
+        return None
+
     def find(self, tool: Tool, paths: Paths) -> Installed:
         """A copy that dot has no record of."""
         exe = shutil.which(tool.command) if tool.bins else None

@@ -93,6 +93,9 @@ class Release(Method):
 
 
 class GitHubRelease(Release):
+    def notes_url(self, tool: Tool, tag: str | None) -> str:
+        return net.release_page(tool.repo, tag)
+
     def source(self, tool: Tool) -> str:
         return f"github:{tool.repo}"
 
@@ -117,6 +120,9 @@ class Download(Release):
 
     def version_of(self, tool: Tool, tag: str) -> str:
         return tag.removeprefix("go")
+
+    def notes_url(self, tool: Tool, tag: str | None) -> str:
+        return "https://go.dev/doc/devel/release"
 
     def find_asset(self, tool: Tool, version: str, tag: str | None) -> Asset:
         os_name = {"linux": "linux", "macos": "darwin"}.get(system.OS)
