@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from fake_github import program, tar
 
@@ -31,7 +33,7 @@ def run(home, command: str = "demo") -> str:
     return out.strip() if worked else error
 
 
-def test_install(ready, home, paths, github):
+def test_install_and_uninstall(ready, home, paths, github):
     out = ready("install", "demo", "--yes")
     assert "demo 1.1  demo-1.1-linux-amd64.tar.gz" in out
     assert run(home) == "demo 1.1"
@@ -39,8 +41,30 @@ def test_install(ready, home, paths, github):
     assert 'tools = ["demo"]' in paths.profile.read_text()
 
     assert "1.1 is already installed" in ready("install", "demo")  # nothing to ask, so no --yes
+    ready("uninstall", "demo", "--yes")
+    left = [p for p in home.rglob("*") if p.is_symlink() or "demo" in p.name]
+    assert left == [] and "tools = []" in paths.profile.read_text()
 
 
 def test_nothing_happens_without_a_yes(ready, home):
     assert "pass --yes" in ready("install", "demo", code=1)
     assert not (home / ".local/share/dot").exists()
+
+
+def test_a_program_already_there_is_put_back(ready, home):
+    mine = home / ".local/bin/demo"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(program("mine 0.9"))
+    mine.chmod(0o755)
+    assert "~/.local/bin/demo (a file)" in ready("install", "demo", "--yes")
+    assert run(home) == "demo 1.1"
+    ready("uninstall", "demo", "--yes")
+    assert run(home) == "mine 0.9"
+
+
+def test_uninstall_works_without_the_catalog(ready, home):
+    ready("install", "demo", "--yes")
+    ready.toml("")
+    (ready.folder / "dot.toml").unlink()
+    ready("uninstall", "demo", "--yes")
+    assert not os.path.lexists(home / ".local/bin/demo")
