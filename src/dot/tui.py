@@ -31,7 +31,15 @@ from dot.methods.packages import install_command, package_of
 from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
 from dot.remove import carry_out_removal, show_removal
-from dot.run import Plans, Progress, carry_out_and_report, install_packages, show_plans
+from dot.run import (
+    MORE_TO_DO,
+    Plans,
+    Progress,
+    carry_out_and_report,
+    install_packages,
+    show_plans,
+    still_missing,
+)
 from dot.session import Session, left_behind, open_session
 from dot.state import locked, set_holds
 from dot.system import ignoring_ctrl_c
@@ -656,10 +664,14 @@ class MainScreen(Screen[None]):
                 change = await in_thread(prepare)
                 answer = await self.app.push_screen_wait(ReviewScreen(change))
                 while answer == "packages":
-                    problem = self.install_packages(change)
+                    before, problem = change, self.install_packages(change)
                     change = await in_thread(prepare)
+                    problem = problem or still_missing(change.plans)
                     if not problem:
-                        break
+                        self.notify(f"Installed {before.package_names}")
+                        if change.plans.effects <= before.plans.effects:
+                            break  # all of it was in the review
+                        problem = MORE_TO_DO
                     answer = await self.app.push_screen_wait(ReviewScreen(change, problem))
                 ran = bool(answer)
                 if answer and change.rows:
@@ -683,7 +695,6 @@ class MainScreen(Screen[None]):
                 with suppress(EOFError):
                     input("Press enter to go back to dot. ")
                 return str(e)
-        self.notify(f"Installed {change.package_names}")
         return ""
 
 

@@ -103,15 +103,27 @@ def run_plans(
             return 0
         install_packages(command)
         agreed, plans = plans.effects, replan()
-        if missing := [tool.name for tool in plans.system if package_of(tool)]:
-            warn(f"that finished, but dot still can't find {', '.join(missing)}")
+        if missing := still_missing(plans):
+            warn(missing)
         if plans.effects - agreed:
-            say("There's more to do now that the system packages are here.")
+            say(MORE_TO_DO)
     ask = bool(plans.tools or plans.configs) if agreed is None else bool(plans.effects - agreed)
     if ask and not _agree(plans, session, yes):
         say("Nothing changed." if agreed is None else "Nothing else changed.")
         return 0
     return carry_out_and_report(plans, session, not_done)
+
+
+MORE_TO_DO = "There's more to do now that the system packages are here."
+
+
+def still_missing(plans: Plans) -> str:
+    """What to say if these plans, made after the package manager finished, still need something from it."""
+    if not (command := install_command(plans.system)):
+        return ""
+    manager = next(word for word in command if word != "sudo")
+    missing = ", ".join(tool.name for tool in plans.system if package_of(tool))
+    return f"{manager} finished, but dot still can't find {missing}"
 
 
 def _agree(plans: Plans, session: Session, yes: bool, command: list[str] | None = None) -> bool:
