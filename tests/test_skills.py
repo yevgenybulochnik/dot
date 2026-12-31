@@ -87,3 +87,38 @@ def test_skills_in_a_release_or_at_the_top_of_a_repository(pair, home, repo, git
     assert "demo has no skill guide" in pair("upgrade", "demo", "--yes")
     pair("rollback", "demo", "--yes")
     assert skill(home, "guide") == SKILL
+
+
+# --- skills a program prints ------------------------------------------------------
+
+PRINTS = DEMO + 'skills = { demo = { cmd = "demo --skill" } }\n'
+
+
+def with_skill(version: str) -> dict[str, bytes]:
+    """A release of a demo that prints its skill."""
+    prints = (
+        f'#!/bin/sh\nif [ "$1" = --skill ]; then cat <<END\n{SKILL}{version}\nEND\nelse echo "demo {version}"; fi\n'
+    )
+    return {f"demo-{version}-linux-amd64.tar.gz": tar({"demo": prints.encode()})}
+
+
+def test_a_skill_the_program_prints(ready, home, github):
+    ready.toml(PRINTS)
+    for version in ("2.0", "2.1"):
+        github.release("me/demo", f"v{version}", with_skill(version))
+    ready("install", "demo@2.0", "--yes")
+    assert skill(home, "demo") == f"{SKILL}2.0\n"
+    ready("install", "demo@2.1", "--yes")
+    assert skill(home, "demo") == f"{SKILL}2.1\n"
+    ready("rollback", "demo", "--yes")
+    assert skill(home, "demo") == f"{SKILL}2.0\n"
+    ready("uninstall", "demo", "--yes")
+    assert skills(home) == []
+
+
+def test_a_program_that_prints_no_skill(ready, home):
+    ready.toml(PRINTS)  # demo 1.1 prints its version, whatever it's asked
+    out = ready("install", "demo", "--yes")
+    assert "warning: demo has no skill demo: demo --skill didn't print one" in out and skills(home) == []
+    ready.toml(PRINTS.replace("demo --skill", "nope"))
+    assert "warning: demo has no skill demo: " in ready("install", "demo@1.0", "--yes") and skills(home) == []
