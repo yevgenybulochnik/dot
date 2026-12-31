@@ -3,8 +3,9 @@
 from collections.abc import Iterable
 
 from dot.catalog import FILE_NAME, Tool
-from dot.configs import plan_links
+from dot.configs import missing_tools, plan_links
 from dot.latest import latest_versions
+from dot.methods import METHODS
 from dot.output import plural, warn
 from dot.run import Plans
 from dot.session import Session
@@ -27,8 +28,10 @@ def _installs(requested: dict[str, str | None], session: Session, deps: bool = T
     return plan_installs(requested, names, catalog, installed, latest_versions(unknown, paths), state, paths)
 
 
-def _system_packages(plans: list[ToolPlan]) -> list[Tool]:
-    return [plan.tool for plan in plans if plan.action == "skip"]
+def _system_packages(plans: list[ToolPlan], needs: Iterable[Tool] = ()) -> list[Tool]:
+    """What the package manager has to install, for the tools planned and any others that are needed."""
+    tools = {plan.tool.name: plan.tool for plan in plans if plan.action == "skip"}
+    return list((tools | {tool.name: tool for tool in needs if not METHODS[tool.method].installs}).values())
 
 
 def upgrade(names: Iterable[str] | None, session: Session) -> Plans:
@@ -86,8 +89,9 @@ def sync(session: Session) -> Plans:
     requested = {name: _held_version(catalog.tools[name], session) for name in tools}
     installs = [plan for plan in _installs(requested, session) if plan.action != "keep"]
     links = [plan for plan in link(configs, session).configs if plan.error or not plan.is_done]
-    plans = Plans(installs, links, _system_packages(installs))
-    if not plans.tools and not plans.configs:
+    needs = [catalog.tools[tool] for name in configs for tool in missing_tools(catalog.configs[name], catalog, paths)]
+    plans = Plans(installs, links, _system_packages(installs, needs))
+    if not plans.tools and not plans.configs and not plans.system:
         plans.nothing = f"Everything is in place: {plural(len(tools), 'tool')} and {plural(len(configs), 'config')}."
     return plans
 

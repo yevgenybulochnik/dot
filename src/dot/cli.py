@@ -203,7 +203,8 @@ def cmd_hold(args: argparse.Namespace, paths: Paths) -> int:
 def cmd_sync(args: argparse.Namespace, paths: Paths) -> int:
     with locked(paths):
         session = open_session(paths)
-        return run_plans(planning.sync(session), session, args.yes)
+        replan = (lambda: planning.sync(session)) if args.system else None
+        return run_plans(planning.sync(session), session, args.yes, replan=replan)
 
 
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
@@ -283,6 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("unhold", cmd_hold, "let held tools upgrade again")
     p.add_argument("names", nargs="+", metavar="TOOL")
     p = add("sync", cmd_sync, "install and link everything this machine's profile lists, and repair what's broken")
+    p.add_argument("--system", action="store_true", help=SYSTEM_HELP)
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("uninstall", cmd_remove, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
