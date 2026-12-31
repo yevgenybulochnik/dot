@@ -34,6 +34,7 @@ from dot.remove import carry_out_removal, show_removal
 from dot.run import Plans, Progress, carry_out_and_report, install_packages, show_plans
 from dot.session import Session, left_behind, open_session
 from dot.state import locked, set_holds
+from dot.system import ignoring_ctrl_c
 from dot.tools import detect_all, tool_note, tool_status
 
 STYLES = {"✓": "green", "↑": "yellow", "≠": "yellow", "?": "yellow", "✗": "red", "!": "red"}
@@ -211,14 +212,15 @@ class ReviewScreen(Screen[str]):
         Binding("escape", "dismiss('')", "Back", priority=True),
     ]
 
-    def __init__(self, change: Change):
+    def __init__(self, change: Change, problem: str = ""):
         super().__init__()
-        self.change = change
+        self.change, self.problem = change, problem  # why it's being reviewed again
 
     def compose(self) -> ComposeResult:
         yield Header()
         with VimScroll(id="review"):
-            yield Static(Text.from_ansi("\n".join(self.change.lines)))
+            problem = [paint(self.problem, RED), ""] if self.problem else []
+            yield Static(Text.from_ansi("\n".join([*problem, *self.change.lines])))
         yield Footer()
 
     def on_mount(self) -> None:
@@ -653,11 +655,12 @@ class MainScreen(Screen[None]):
             with locked(self.paths):
                 change = await in_thread(prepare)
                 answer = await self.app.push_screen_wait(ReviewScreen(change))
-                if answer == "packages":
-                    with self.app.suspend():
-                        install_packages(change.packages)
-                    self.notify(f"Installed {change.package_names}")
+                while answer == "packages":
+                    problem = self.install_packages(change)
                     change = await in_thread(prepare)
+                    if not problem:
+                        break
+                    answer = await self.app.push_screen_wait(ReviewScreen(change, problem))
                 ran = bool(answer)
                 if answer and change.rows:
                     await self.app.push_screen_wait(RunScreen(change))
@@ -669,6 +672,19 @@ class MainScreen(Screen[None]):
             self.selected = {"tools": set(), "configs": set()}
             self.load()
         self.show_summary()
+
+    def install_packages(self, change: Change) -> str:
+        """Leave the terminal to the package manager. Returns what went wrong, if something did."""
+        with self.app.suspend(), ignoring_ctrl_c():
+            try:
+                install_packages(change.packages)
+            except DotError as e:
+                say(f"\n{e}\n")
+                with suppress(EOFError):
+                    input("Press enter to go back to dot. ")
+                return str(e)
+        self.notify(f"Installed {change.package_names}")
+        return ""
 
 
 class DotApp(App[None]):
