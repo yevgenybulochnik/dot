@@ -59,6 +59,7 @@ def test_needed_tools_come_after_what_they_require(load):
         ('[tool.a]\nmethod = "download"\nsource = "rust"\n', "a source dot knows"),
         ('[tool.a]\nmethod = "system"\nonly = "Linux"\n', "only must be linux or macos"),
         ('[tool.a]\nrepo = "a"\nasset = "a"\n', '"owner/name"'),
+        ('[tool.a]\nrepo = "a/a"\nasset = "a-{version}-{os}"\n', r"can't use \{version\}, only \{os\} and \{arch\}"),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\nbin = ["../a"]\n', "inside the release"),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\nbin = []\n', "at least one bin"),
         ('[tool.a]\nrepo = "a/a"\nasset = "a"\ncompletions = { fish = "x" }\n', "not fish"),
