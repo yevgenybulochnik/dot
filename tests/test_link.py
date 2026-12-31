@@ -162,6 +162,28 @@ def test_two_configs_cannot_share_a_destination(dot, home):
     assert (home / ".zshrc").readlink() == dot.folder / "work"
 
 
+def test_status_points_out_a_shared_destination(dot):
+    dot.files("work", "b")
+    dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.work]\nlinks = { work = "~/.zshrc" }\n')
+    out = dot("status")
+    assert "config work links ~/.zshrc too: only one of them can be linked" in out
+    assert "config zsh links ~/.zshrc too: only one of them can be linked" in out
+    dot("link", "zsh")
+    out = dot("status")
+    assert "~/.zshrc is linked by config zsh: only one of them can be linked" in out
+    assert "too:" not in out and "moved aside" not in out
+
+
+def test_status_points_out_a_new_link_that_another_config_has(dot):
+    dot.files("work", "b")
+    dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.work]\nlinks = { b = "~/b" }\n')
+    dot("link", "--all")
+    dot.toml(
+        '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.work]\nlinks = { b = "~/b", work = "~/.zshrc" }\n'
+    )
+    assert "~/.zshrc is linked by config zsh: only one of them can be linked" in dot("status")
+
+
 def test_missing_source_is_an_error_but_other_configs_still_link(dot, home):
     dot.toml('[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\n[config.no]\nlinks = { nope = "~/nope" }\n')
     assert "nope isn't in ~/dotfiles" in dot("status")
