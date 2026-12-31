@@ -1,9 +1,10 @@
-"""Printing: plain lines and warnings, coloured when there's a terminal."""
+"""Printing: plain lines, warnings and tables, coloured when there's a terminal."""
 
 import os
 import sys
 
-YELLOW, DIM, BOLD = "33", "2", "1"
+GREEN, YELLOW, RED, DIM, BOLD = "32", "33", "31", "2", "1"
+STATUS_COLORS = {"✓": GREEN, "!": RED}
 
 
 def paint(text: str, code: str) -> str:
@@ -22,3 +23,13 @@ def warn(message: str) -> None:
 
 def plural(count: int, word: str) -> str:
     return f"{count} {word}{'s' * (count != 1)}"
+
+
+def print_table(header: list[str], rows: list[list[str]], status_column: int) -> None:
+    """Columns padded to fit, the status coloured, and after them a dim note with no heading."""
+    widths = [max(len(row[i]) for row in [header, *rows]) for i in range(len(header))]
+    say(paint("  ".join(h.ljust(w) for h, w in zip(header, widths, strict=True)).rstrip(), BOLD))
+    for *cells, note in rows:
+        cells = [cell.ljust(width) for cell, width in zip(cells, widths, strict=True)]
+        cells[status_column] = paint(cells[status_column], STATUS_COLORS.get(cells[status_column][:1], DIM))
+        say(("  ".join(cells) + "  " + paint(note, DIM)).rstrip())

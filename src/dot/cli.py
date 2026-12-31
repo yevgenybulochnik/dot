@@ -7,10 +7,11 @@ from pathlib import Path
 
 from dot.catalog import FILE_NAME, Catalog, load_catalog
 from dot.configs import (
+    config_status,
     short_destinations,
 )
 from dot.errors import DotError
-from dot.output import BOLD, DIM, paint, plural, say, warn
+from dot.output import BOLD, DIM, paint, plural, print_table, say, warn
 from dot.paths import Paths
 from dot.state import load_profile, save_profile
 
@@ -58,9 +59,22 @@ def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
     return 0
 
 
+def cmd_status(args: argparse.Namespace, paths: Paths) -> int:
+    catalog = open_catalog(paths)
+    statuses = {name: config_status(catalog.configs[name], catalog, paths) for name in catalog.configs}
+    rows = []
+    for name, status in statuses.items():
+        config = catalog.configs[name]
+        rows.append([name, status.label, short_destinations(config, paths), ""])
+    print_table(["CONFIG", "STATUS", "LINKS"], rows, 1)
+    linked = sum(status.label.startswith("✓") for status in statuses.values())
+    say(paint(f"\n{plural(len(rows), 'config')}, {linked} linked", DIM))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dot", description="Link the configs in your dotfiles into place.")
-    commands = parser.add_subparsers(metavar="COMMAND", required=True)
+    commands = parser.add_subparsers(metavar="COMMAND")
 
     def add(name: str, func, help: str) -> argparse.ArgumentParser:
         command = commands.add_parser(name, help=help, description=help[0].upper() + help[1:] + ".")
@@ -70,11 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("init", cmd_init, f"choose the folder that has your dotfiles and {FILE_NAME}")
     p.add_argument("folder", metavar="FOLDER")
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
+    add("status", cmd_status, "show which configs are linked")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not hasattr(args, "func"):
+        args = parser.parse_args(["status"])
     try:
         return args.func(args, Paths.from_env())
     except (DotError, OSError) as e:
