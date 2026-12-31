@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import signal
 import threading
 from contextlib import contextmanager, redirect_stdout
 
@@ -45,6 +46,14 @@ class Screen:
         """Press keys that open a review, and return its text."""
         await self.pilot.press(*keys)
         await self.until(lambda: isinstance(self.app.screen, ReviewScreen), "the review")
+        return str(self.app.screen.query_one("#review Static", Static).content)
+
+    async def review_again(self, key: str) -> str:
+        """Press a key that ends this review and opens another one, and return its text."""
+        before = self.app.screen
+        await self.pilot.press(key)
+        await self.until(lambda: self.app.screen not in (before, self.main), "another screen")
+        assert isinstance(self.app.screen, ReviewScreen)
         return str(self.app.screen.query_one("#review Static", Static).content)
 
     async def go(self, key: str = "enter") -> str:
@@ -424,3 +433,26 @@ def test_only_system_packages(apt, tui, home, terminal):
 
     tui(steps)
     assert len(terminal) == 1 and not (home / ".local/bin/demo").exists()
+
+
+def test_system_packages_that_fail(apt, tui, home, terminal, monkeypatch):
+    (home / "sudo-fails").touch()
+
+    def wait(prompt: str) -> str:
+        print(prompt)
+        signal.raise_signal(signal.SIGINT)  # a second ctrl+c, while the error is still on screen
+        return ""
+
+    monkeypatch.setattr("builtins.input", wait)
+
+    async def steps(s: Screen) -> None:
+        await s.review("i")
+        text = await s.review_again("S")
+        assert text.startswith("sudo apt install extra failed, so dot hasn't changed anything")
+        assert "install  demo 1.1" in text and s.keys["S"] == "Go ahead with them"
+        assert "failed" in terminal[0] and "Press enter to go back to dot" in terminal[0]  # so it can be read
+        (home / "sudo-fails").unlink()
+        assert "installing demo 1.1" in await s.go("S")
+
+    tui(steps)
+    assert (home / "ran").read_text() == "sudo apt install extra\n" * 2
