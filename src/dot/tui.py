@@ -30,7 +30,7 @@ from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
 from dot.run import Plans, Progress, carry_out_and_report, show_plans
 from dot.session import Session, open_session
-from dot.state import locked
+from dot.state import locked, set_holds
 from dot.tools import detect_all, tool_note, tool_status
 
 STYLES = {"✓": "green", "↑": "yellow", "≠": "yellow", "?": "yellow", "✗": "red", "!": "red"}
@@ -268,6 +268,7 @@ class MainScreen(Screen[None]):
         Binding("space", "toggle", "Select"),
         Binding("i", "install", "Install/upgrade"),
         Binding("b", "rollback", "Roll back"),
+        Binding("H,shift+h", "hold", "Hold"),
         Binding("U,shift+u", "select_upgrades", "Select upgrades"),
         Binding("u", "show_only('upgrades')", "Upgrades"),
         Binding("m", "show_only('missing')", "Missing"),
@@ -385,6 +386,8 @@ class MainScreen(Screen[None]):
         rows: list[tuple[str, str | Text]] = [("status", SOURCES[installed.source])]
         if note:
             rows.append(("note", Text(note, style="yellow")))
+        if name in session.profile.hold:
+            rows.append(("held", f"at {session.profile.hold[name]}, so upgrades leave it alone: H lets it go"))
         record = session.state.tools.get(name)
         if record and record.previous and not tool.pin and not tool.url:
             rows.append(("before", f"{record.previous}: b goes back to it"))
@@ -433,6 +436,21 @@ class MainScreen(Screen[None]):
             return []
         current = self.current()
         return sorted(self.selected) or ([current] if current else [])
+
+    def action_hold(self) -> None:
+        names = self.chosen()
+        hold = not all(name in self.overview.session.profile.hold for name in names) if names else False
+        if not names:
+            return
+        try:
+            with locked(self.paths):
+                self.overview.session.profile = set_holds(names, hold, self.paths)
+        except (DotError, OSError) as e:
+            self.notify(str(e), severity="warning")
+            return
+        what = "Held, so upgrades leave it alone" if hold else "Can upgrade again"
+        self.notify(f"{what}: {', '.join(names)}")
+        self.draw()
 
     def action_install(self) -> None:
         if names := self.chosen():
