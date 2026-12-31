@@ -1,6 +1,7 @@
 """Git checkouts, kept in ~/.local/share/dot/NAME.
 
-A tool sits on its latest GitHub release tag.
+A tool with a `repo` sits on its latest GitHub release tag. One with a `url` follows
+the branch the project shows first, and its version is a commit.
 """
 
 import shutil
@@ -25,20 +26,22 @@ def _git(*args: str | Path, timeout: int = 60) -> str:
 
 
 def _url(tool: Tool) -> str:
-    return f"{net.GITHUB}/{tool.repo}.git"
+    return tool.url or f"{net.GITHUB}/{tool.repo}.git"
 
 
 class Git(Method):
     def source(self, tool: Tool) -> str:
-        return f"github:{tool.repo}"
+        return f"github:{tool.repo}" if tool.repo else f"git:{tool.url}"
 
     def fetch_latest(self, tool: Tool) -> str:
-        if not tool.repo:
-            raise DotError("dot can only follow release tags so far, so it needs a repo")
-        return net.latest_tag(tool.repo)
+        if tool.repo:
+            return net.latest_tag(tool.repo)
+        if found := _git("ls-remote", _url(tool), "HEAD", timeout=net.TIMEOUT):
+            return found.split()[0]
+        raise DotError(f"{_url(tool)} has no commits")
 
     def version_of(self, tool: Tool, tag: str) -> str:
-        return version_of(tool, tag)
+        return version_of(tool, tag) if tool.repo else tag[:SHORT]
 
     def find(self, tool: Tool, paths: Paths) -> Installed:
         return Installed("other" if any(folder.is_dir() for folder in tool.elsewhere) else "missing")
@@ -49,15 +52,18 @@ class Git(Method):
     def _version_at(self, tool: Tool, folder: Path) -> str | None:
         if not (folder / ".git").exists():
             return None
-        on_a_tag, tag, _ = try_run(["git", "-C", folder, "describe", "--tags", "--exact-match"], timeout=10)
-        if on_a_tag:
-            return version_of(tool, tag.strip())
+        if tool.repo:
+            on_a_tag, tag, _ = try_run(["git", "-C", folder, "describe", "--tags", "--exact-match"], timeout=10)
+            if on_a_tag:
+                return version_of(tool, tag.strip())
         worked, commit, _ = try_run(["git", "-C", folder, "rev-parse", "HEAD"], timeout=10)
         return commit[:SHORT] if worked else None
 
     def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
         if not shutil.which("git"):
             raise DotError("git isn't installed")
+        if not tool.repo and not latest:
+            raise DotError(f"it follows {tool.url}, which has no versions to choose from")
         folder = folder_of(tool.name, paths)
         if record and self._version_at(tool, folder):
             return Step(version, f"git checkout in {paths.tilde(folder)}", exact=not latest)
@@ -83,7 +89,8 @@ class Git(Method):
         folder.parent.mkdir(parents=True, exist_ok=True)
         try:
             _git("clone", "--quiet", _url(tool), folder, timeout=600)
-            self._check_out(tool, version, folder)
+            if tool.repo:
+                self._check_out(tool, version, folder)
             if tool.setup:
                 worked, out, error = try_run(["bash", "-c", tool.setup], timeout=1800, cwd=folder)
                 if not worked:

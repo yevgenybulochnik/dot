@@ -90,7 +90,7 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
     if not latest or not latest.version or not installed.version:
         return "? unknown"
     return {"same": "✓ latest", "upgrade": "↑ upgrade", "differs": "≠ differs"}[
-        compare(installed.version, latest.version)
+        compare(tool, installed.version, latest.version)
     ]
 
 
