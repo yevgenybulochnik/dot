@@ -5,7 +5,7 @@ from pathlib import Path
 
 from dot.catalog import Catalog, Config
 from dot.errors import DotError
-from dot.links import Link, apply_links, occupied, points_to, remove_link
+from dot.links import Link, apply_links, is_inside, occupied, points_to, remove_link
 from dot.paths import Paths
 from dot.state import Record, State, save_state
 
@@ -116,6 +116,7 @@ class LinkPlan:
 
 def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Paths) -> list[LinkPlan]:
     plans = []
+    owners = {r.path: name for name, records in state.configs.items() for r in records}
     for config in configs:
         plan = LinkPlan(config)
         plans.append(plan)
@@ -126,20 +127,40 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
             plan.removes = [r.path for r in records if r.path not in wanted]
             leaving = [path for path in plan.removes if _is_dots(path, records)]
             for link in plan.links:
+                owner = owners.get(link.path, config.name)
+                if owner != config.name:
+                    raise DotError(f"{paths.tilde(link.path)} is linked by {owner}: only one of them can be linked")
                 if any(folder in leaving for folder in link.path.parents):
                     continue  # its folder is one of dot's own links, about to go
+                _check_destination(link, catalog, paths)
                 if occupied(link.path) and not points_to(link.path, link.target) and not _is_dots(link.path, records):
                     plan.moves.append(link.path)
         except (DotError, OSError) as e:
             plan.error = str(e)
+            continue
+        owners |= dict.fromkeys(wanted, config.name)
     return plans
 
 
-def link_config(plan: LinkPlan, state: State, backups: Path, paths: Paths) -> None:
+def _check_destination(link: Link, catalog: Catalog, paths: Paths) -> None:
+    """Refuse a destination that would move aside something dot must not touch."""
+    where = paths.tilde(link.path)
+    for needed in (paths.home, catalog.folder, paths.state, paths.profile):
+        if link.path == needed or link.path in needed.parents:
+            raise DotError(f"linking to {where} would replace the whole folder: write {where}/{link.target.name}")
+    if points_to(link.path, link.target):
+        return
+    if is_inside(link.path, catalog.folder):
+        raise DotError(f"{where} is already inside {paths.tilde(catalog.folder)}: one of its folders is a link there")
+    if link.target.is_file() and link.path.is_dir() and not link.path.is_symlink():
+        raise DotError(f"{where} is a folder but {link.target.name} is a file: write {where}/{link.target.name}")
+
+
+def link_config(plan: LinkPlan, catalog: Catalog, state: State, backups: Path, paths: Paths) -> None:
     name = plan.config.name
     records = state.configs.setdefault(name, [])
     try:
-        apply_links(plan.links, records, backups, paths)
+        apply_links(plan.links, records, catalog.folder, backups, paths)
     finally:  # what did get linked is remembered, even if the rest failed
         if not records:
             del state.configs[name]

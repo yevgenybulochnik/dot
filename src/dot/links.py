@@ -5,6 +5,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
+from dot.errors import DotError
 from dot.output import say, warn
 from dot.paths import Paths
 from dot.state import Record
@@ -28,6 +29,11 @@ def real_place(path: Path) -> Path:
 def points_to(path: Path, target: Path) -> bool:
     """Whether path is a link to target, however the link is written (relative, or through another link)."""
     return path.is_symlink() and real_place(path.parent / os.readlink(path)) == real_place(target)
+
+
+def is_inside(path: Path, folder: Path) -> bool:
+    """Whether path is really in folder, for example because one of its parents is a link into it."""
+    return real_place(path).is_relative_to(os.path.realpath(folder))
 
 
 def make_symlink(link: Link) -> None:
@@ -64,7 +70,7 @@ def remove_link(record: Record, paths: Paths) -> None:
         say(f"  put back {paths.tilde(path)}")
 
 
-def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths: Paths) -> None:
+def apply_links(wanted: list[Link], records: list[Record], dotfiles: Path, backups: Path, paths: Paths) -> None:
     """Make every wanted link, moving aside anything in the way that isn't a link dot made.
 
     Links dot made before but no longer wants go first, and what they replaced is put back.
@@ -78,6 +84,8 @@ def apply_links(wanted: list[Link], records: list[Record], backups: Path, paths:
         record = next((r for r in records if r.path == link.path), None)
         backup = record.backup if record else None
         if not points_to(link.path, link.target):
+            if is_inside(link.path, dotfiles):
+                raise DotError(f"{paths.tilde(link.path)} is already inside {paths.tilde(dotfiles)}")
             moved = None
             if occupied(link.path) and not (record and points_to(link.path, record.target)):
                 moved = move_aside(link.path, backups, paths)

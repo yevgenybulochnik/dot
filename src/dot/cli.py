@@ -132,7 +132,7 @@ def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
                 continue
             was_done = plan.is_done
             try:
-                link_config(plan, state, backups, paths)
+                link_config(plan, catalog, state, backups, paths)
             except (DotError, OSError) as e:
                 failed.append(name)
                 say(f"{paint('failed', RED)} {name}: {e}")
