@@ -49,6 +49,11 @@ class Screen:
         await self.until(lambda: isinstance(self.app.screen, ReviewScreen), "the review")
         return str(self.app.screen.query_one("#review Static", Static).content)
 
+    async def versions(self) -> None:
+        """Open the versions of the current tool, and wait for the list."""
+        await self.pilot.press("v")
+        await self.until(lambda: self.app.screen is not self.main and self.rows("versions"), "the versions")
+
     async def review_again(self, key: str) -> str:
         """Press a key that ends this review and opens another one, and return its text."""
         before = self.app.screen
@@ -520,3 +525,32 @@ def test_the_list_is_up_to_date_after_a_failure(apt, tui, home, terminal, monkey
         assert "system" in s.rows()["extra"] and "●" in s.rows()["demo"]
 
     tui(steps)
+
+
+# --- versions ---------------------------------------------------------------------
+
+
+def test_choosing_a_version(ready, tui, home):
+    ready("install", "demo", "--yes")
+
+    async def steps(s: Screen) -> None:
+        assert s.keys["v"] == "Versions"
+        await s.versions()
+        assert list(s.rows("versions")) == ["1.1", "1.0"]
+        assert "2026-01-02 | ✓ installed, latest" in s.rows("versions")["1.1"]
+        assert "demo: 2 versions · checked just now" in s.app.screen.sub_title
+        await s.press("escape")
+        assert s.app.screen is s.main
+
+        await s.versions()
+        await s.press("j")
+        assert "install  demo 1.1 -> 1.0" in await s.review("enter")
+        assert "held at 1.0" in await s.go()
+        await s.back()
+        assert "1.0 | 1.1 | held" in s.rows()["demo"]
+        await s.versions()
+        assert "on disk" in s.rows("versions")["1.1"]
+        assert "install  demo 1.0 -> 1.1" in await s.review("k", "enter")  # it starts at the installed one
+
+    tui(steps)
+    assert run(home) == "demo 1.0"
