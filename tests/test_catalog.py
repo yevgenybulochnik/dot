@@ -77,6 +77,11 @@ def test_needed_tools_come_after_what_they_require(load):
             "skill a must be a folder in the checkout",
         ),
         ('[tool.a]\nmethod = "uv-tool"\nskills = ["a"]\n', "can't have skills: only releases and git tools can"),
+        (
+            '[tool.a]\nmethod = "uv-tool"\ncompletions = { zsh = { cmd = "a" } }\n',
+            "tool a can't have completions: only releases can",
+        ),
+        ('[tool.a]\nmethod = "git"\nurl = "a"\nman = ["a.1"]\n', "tool a can't have man: only releases can"),
         ('[tool.a]\nmethod = "system"\nversion_regex = "x"\n', "around the version"),
         ('[tool.a]\nmethod = "system"\nversion_cmd = "a \'"\n', "can't read the command"),
         ('[tool."../a"]\nmethod = "system"\n', "can only have letters"),
