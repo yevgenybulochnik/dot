@@ -95,9 +95,20 @@ def _get_json(url: str, token: str | None = None):
 
 def release_assets(repo: str, tag: str) -> list[dict] | None:
     """The files of a release, or None if there's no release with that tag."""
-    url = f"{GITHUB_API}/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}"
+    release = _ask_github(f"/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}")
+    return release["assets"] if release else None
+
+
+def release_tags(repo: str) -> list[tuple[str, str]]:
+    """The tags of its last 100 releases, newest first, and the day each came out. Pre-releases are left out."""
+    found = _ask_github(f"/repos/{repo}/releases?per_page=100") or []
+    return [(r["tag_name"], (r["published_at"] or "")[:10]) for r in found if not r["draft"] and not r["prerelease"]]
+
+
+def _ask_github(path: str):
+    """The answer from GitHub's API, or None if it doesn't have that."""
     try:
-        return _get_json(url, token=github_token())["assets"]
+        return _get_json(f"{GITHUB_API}{path}", token=github_token())
     except HttpError as e:
         if e.code == 404:
             return None

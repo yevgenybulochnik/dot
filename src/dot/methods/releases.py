@@ -70,6 +70,9 @@ class Release(Method):
             return Step(version, "on disk already")
         return super().prepare_previous(tool, version, record, paths)
 
+    def is_on_disk(self, tool: Tool, version: str, paths: Paths) -> bool:
+        return has_files(tool, version, paths)
+
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
         if step.asset:
             download_and_unpack(tool, step.version, step.asset, paths)
@@ -101,6 +104,9 @@ class GitHubRelease(Release):
 
     def fetch_latest(self, tool: Tool) -> str:
         return net.latest_tag(tool.repo)
+
+    def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
+        return net.release_tags(tool.repo)
 
     def version_of(self, tool: Tool, tag: str) -> str:
         return version_of(tool, tag)

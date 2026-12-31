@@ -58,6 +58,18 @@ class Method:
     def version_of(self, tool: Tool, tag: str) -> str:
         return tag
 
+    def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
+        """The tag of every release, newest first, and the day it came out."""
+        raise NotImplementedError
+
+    def listed_version(self, tool: Tool, tag: str) -> str | None:
+        """The version in a tag, or None if it isn't one to choose, like a "stable" that keeps moving."""
+        return self.version_of(tool, tag) if re.search(r"\d", tag) else None
+
+    def is_on_disk(self, tool: Tool, version: str, paths: Paths) -> bool:
+        """Whether dot can switch to this version without downloading it."""
+        return False
+
     def notes_url(self, tool: Tool, tag: str | None) -> str | None:
         """A web page about its versions."""
         return None
