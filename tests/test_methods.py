@@ -224,3 +224,34 @@ def test_go(dot, home, github):
     dot("install", "go@1.26.12", "--yes")
     assert system.try_run([home / ".local/bin/go", "version"], 5)[1] == "go version go1.26.12\n"
     assert "there's no Go 1.0" in dot("install", "go@1.0", "--yes", code=1)
+
+
+# --- upgrades ---------------------------------------------------------------------
+
+
+def test_uv_upgrade(uv, home, github):
+    uv("install", "lint@1.4", "--yes")
+    assert "lint 1.4 -> 1.5  uv tool install lint@latest" in uv("upgrade", "--all", "--yes")
+    assert "1.5        1.5     ✓ latest" in row(uv, "lint")
+
+
+def test_git_upgrade(dot, home, repo, github):
+    dot.toml(NVM + f'[tool.plug]\nmethod = "git"\nurl = "{github.url}/me/nvm.git"\n')
+    dot("install", "--all", "--yes")
+    folder = home / ".local/share/dot"
+    repo.commit("three", "v1.2")
+    github.release("me/nvm", "v1.2", {})
+    out = dot("upgrade", "--all", "--yes")
+    assert "nvm 1.1 -> 1.2" in out and "git pull in ~/.local/share/dot/plug" in out
+    assert (folder / "nvm/file").read_text() == (folder / "plug/file").read_text() == "three"
+    (folder / "plug/file").write_text("changed by hand")
+    repo.commit("four")
+    assert "Not upgraded: plug" in dot("upgrade", "plug", "--yes", code=1)
+    assert (folder / "plug/file").read_text() == "changed by hand"
+
+
+def test_uv_and_system_tools_dot_did_not_install(uv):
+    uv.toml('[tool.lint]\nmethod = "uv-tool"\n[tool.sh]\nmethod = "system"\n')
+    subprocess.run(["uv", "tool", "install", "--quiet", "lint==1.2"], check=True)
+    out = uv("upgrade", "lint", "sh")
+    assert "installed with uv: dot install lint to manage it here" in out and "not installed by dot" in out

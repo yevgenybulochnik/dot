@@ -1,0 +1,48 @@
+"""Changing versions over time: upgrades."""
+
+import pytest
+from fake_github import DEMO, demo, row, run
+
+
+def test_upgrade(ready, home, github):
+    assert "not installed: dot install demo" in ready("upgrade", "demo")
+    ready("install", "demo", "--yes")
+    out = ready("upgrade", "demo")
+    assert "1.1 is the latest version" in out and "Nothing to upgrade" in out
+    github.release("me/demo", "v1.2", demo("1.2"))
+    assert "pass --yes" in ready("upgrade", "--all", code=1)
+    assert "demo 1.1 -> 1.2" in ready("upgrade", "--all", "--yes")  # upgrades always check again
+    assert run(home) == "demo 1.2"
+    assert ready("upgrade", "--all") == "Nothing to upgrade.\n"
+    assert "or pass --all" in ready("upgrade", code=1)
+
+
+def test_upgrade_leaves_pinned_and_unordered_versions(ready, home, github):
+    ready.toml(DEMO + 'pin = "1.0"\n')
+    ready("install", "demo", "--yes")
+    assert "pinned to 1.0 in dot.toml" in ready("upgrade", "demo")
+    assert "change the pin" in ready("install", "demo@1.1", "--yes", code=1)
+    ready.toml(DEMO)
+    github.release("me/demo", "nightly", demo("nightly"))
+    ready("install", "demo@nightly", "--yes")
+    github.latest["me/demo"] = "v1.1"
+    assert "≠ differs" in row(ready, "demo", "--refresh")
+    assert "dot install demo@1.1 switches to it" in ready("upgrade", "demo")
+    assert run(home) == "demo nightly"
+
+
+def test_upgrade_needs_a_fresh_check(ready, home, github):
+    ready("install", "demo", "--yes")
+    github.server.shutdown()
+    github.server.server_close()
+    assert "can't find the latest version: can't reach" in ready("upgrade", "--all", code=1)
+    assert run(home) == "demo 1.1"
+
+
+SYNC = DEMO + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'
+
+
+@pytest.mark.parametrize("command", ["upgrade", "install", "uninstall"])
+def test_a_config_is_not_a_tool(ready, command):
+    ready.toml(SYNC)
+    ready(command, "zsh", code=0 if command == "uninstall" else 1)
