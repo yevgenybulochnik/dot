@@ -88,6 +88,14 @@ def test_choosing_the_latest_version_lets_go_of_a_hold(ready):
     assert "held" not in ready("install", "demo@1.1", "--yes")
 
 
+def test_a_repair_keeps_the_version(ready, home, paths):
+    ready("install", "demo@1.0", "--yes")
+    (paths.tools / "demo/1.0/demo").unlink()
+    assert "dot install demo repairs it" in ready("upgrade", "demo", code=1)
+    ready("install", "demo", "--yes")
+    assert run(home) == "demo 1.0" and "held" in row(ready, "demo")
+
+
 SYNC = DEMO + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'
 
 
