@@ -14,7 +14,7 @@ from dot.configs import LinkPlan, config_status, describe, link_config, missing_
 from dot.errors import DotError
 from dot.methods import METHODS
 from dot.methods.packages import how_to_install, install_command, package_of
-from dot.output import BOLD, DIM, GREEN, RED, paint, say
+from dot.output import BOLD, DIM, GREEN, RED, paint, say, warn
 from dot.paths import Paths
 from dot.session import Session
 from dot.state import save_profile
@@ -103,6 +103,8 @@ def run_plans(
             return 0
         install_packages(command)
         agreed, plans = plans.effects, replan()
+        if missing := [tool.name for tool in plans.system if package_of(tool)]:
+            warn(f"that finished, but dot still can't find {', '.join(missing)}")
         if plans.effects - agreed:
             say("There's more to do now that the system packages are here.")
     ask = bool(plans.tools or plans.configs) if agreed is None else bool(plans.effects - agreed)
@@ -144,7 +146,6 @@ def carry_out_and_report(
 
 def show_plans(plans: Plans, paths: Paths, command: list[str] | None = None) -> None:
     """command is the package manager's, if it can be run."""
-    say(paint("Plan", BOLD))
     lines: list[tuple[str, str, str]] = []  # action, name, note
     for plan in plans.tools:
         name = plan.tool.name
@@ -160,6 +161,8 @@ def show_plans(plans: Plans, paths: Paths, command: list[str] | None = None) -> 
         lines.append(("error" if plan.error else "link", plan.config.name, plan.error or note))
         lines += [("", "", f"removes {paths.tilde(path)}, which it no longer has") for path in plan.removes]
     width = max((len(name) for action, name, _ in lines if action != "error"), default=0)
+    if lines or not command:
+        say(paint("Plan", BOLD))
     for action, name, note in lines:
         if action == "error":
             say(f"  {paint('error   ', RED)} {name}: {note}")
@@ -187,6 +190,7 @@ def install_packages(command: list[str]) -> None:
     if not system.run_here(command):
         hint = " If apt couldn't find a package, run sudo apt update and try again." if "apt" in command else ""
         raise DotError(f"{text} failed, so dot hasn't changed anything.{hint}")
+    say(f"  {paint('done', GREEN)}")
     say()
 
 
