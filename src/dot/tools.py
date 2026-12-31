@@ -17,6 +17,8 @@ from dot.paths import Paths
 from dot.state import State, ToolRecord, save_state
 from dot.versions import Latest, compare, version_of
 
+INSTALLABLE = ("github-release",)  # the methods dot can install with so far
+
 
 def is_installed(tool: Tool, paths: Paths) -> bool:
     """Whether a tool is here, whoever installed it."""
@@ -89,7 +91,8 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
 @dataclass
 class ToolPlan:
     tool: Tool
-    action: str = "keep"  # or install
+    asked: bool  # named by the user, not only required by something else
+    action: str = "keep"  # install, keep, skip (dot can't install it yet) or error
     version: str | None = None
     old_version: str | None = None  # the version dot replaces
     asset: releases.Asset | None = None
@@ -101,24 +104,32 @@ def plan_installs(
     requested: dict[str, str | None],
     names: list[str],
     catalog: Catalog,
+    installed: dict[str, Installed],
     latest: dict[str, Latest],
     state: State,
     paths: Paths,
 ) -> list[ToolPlan]:
-    """A plan for each tool in names. requested has the version of those that were asked for with one."""
+    """A plan for each tool in names. requested has the ones asked for, with the version if one was given."""
 
     def make(name: str) -> ToolPlan:
-        plan = ToolPlan(catalog.tools[name])
-        _plan(plan, requested.get(name), latest.get(name, Latest()), state)
+        plan = ToolPlan(catalog.tools[name], name in requested)
+        try:
+            _plan(plan, requested.get(name), installed[name], latest.get(name, Latest()), state)
+        except DotError as e:
+            plan.action, plan.note = "error", str(e)
         return plan
 
     with ThreadPoolExecutor(8) as pool:
         plans = list(pool.map(make, names))
+    owners = state.owners()
     for plan in plans:
         if plan.action != "install":
             continue
-        record = state.tools.get(plan.tool.name)
+        me, record = f"tool {plan.tool.name}", state.tools.get(plan.tool.name)
         for link in releases.bin_links(plan.tool, paths):
+            if (owner := owners.setdefault(link.path, me)) != me:
+                plan.action, plan.note = "error", f"{paths.tilde(link.path)} is already linked by {owner}"
+                break
             if _in_the_way(link, record):
                 plan.moves.append(link.path)
     return plans
@@ -129,10 +140,12 @@ def _in_the_way(link: Link, record: ToolRecord | None) -> bool:
     return occupied(link.path) and not ours
 
 
-def _plan(plan: ToolPlan, version: str | None, latest: Latest, state: State) -> None:
+def _plan(plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State) -> None:
     tool = plan.tool
-    if tool.method != "github-release":
-        raise DotError(f"dot can't install {tool.method} tools yet")
+    if tool.method not in INSTALLABLE:
+        if installed.source == "missing":
+            plan.action, plan.note = "skip", f"not installed, and dot can't install {tool.method} tools yet"
+        return
     record = state.tools.get(tool.name)
     target = version_of(tool, version) if version else None
     if record and not version:
@@ -160,14 +173,23 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
             links.append(link)
         else:  # only man pages and completions get here: plan_installs checked the commands
             warn(f"left {paths.tilde(link.path)} alone: it belongs to {owners[link.path]}")
-    apply_links(links, record.links, backups, paths)
-    save_state(state, paths)
+    try:
+        apply_links(links, record.links, backups, paths)
+    finally:  # what did get installed and linked is remembered, even if the rest failed
+        save_state(state, paths)
 
 
 def uninstall(name: str, state: State, paths: Paths) -> None:
     """Works from dot's record alone, so a tool that's gone from dot.toml can still be uninstalled."""
-    for link in state.tools.pop(name).links:
-        remove_link(link, paths)
-    shutil.rmtree(releases.folder_of(name, paths))
-    save_state(state, paths)
+    record = state.tools[name]
+    try:
+        for link in list(record.links):
+            remove_link(link, paths)
+            record.links.remove(link)
+        folder = releases.folder_of(name, paths)
+        if folder.exists():
+            shutil.rmtree(folder)
+        del state.tools[name]
+    finally:
+        save_state(state, paths)
     say(f"uninstalled {name}")

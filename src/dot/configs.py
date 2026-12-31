@@ -116,9 +116,9 @@ class LinkPlan:
 
 def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Paths) -> list[LinkPlan]:
     plans = []
-    owners = {r.path: name for name, records in state.configs.items() for r in records}
+    owners = state.owners()
     for config in configs:
-        plan = LinkPlan(config)
+        plan, me = LinkPlan(config), f"config {config.name}"
         plans.append(plan)
         records = state.configs.get(config.name, [])
         try:
@@ -127,8 +127,8 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
             plan.removes = [r.path for r in records if r.path not in wanted]
             leaving = [path for path in plan.removes if is_dots(path, records)]
             for link in plan.links:
-                owner = owners.get(link.path, config.name)
-                if owner != config.name:
+                owner = owners.get(link.path, me)
+                if owner != me:
                     raise DotError(f"{paths.tilde(link.path)} is linked by {owner}: only one of them can be linked")
                 if any(folder in leaving for folder in link.path.parents):
                     continue  # its folder is one of dot's own links, about to go
@@ -138,7 +138,7 @@ def plan_links(configs: list[Config], catalog: Catalog, state: State, paths: Pat
         except (DotError, OSError) as e:
             plan.error = str(e)
             continue
-        owners |= dict.fromkeys(wanted, config.name)
+        owners |= dict.fromkeys(wanted, me)
     return plans
 
 

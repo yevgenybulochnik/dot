@@ -4,6 +4,7 @@ import difflib
 import re
 import shlex
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -94,6 +95,10 @@ class Catalog:
 
     def needed_tools(self, config: Config) -> list[str]:
         """Every tool a config needs and what those need in turn, dependencies first."""
+        return self.with_requires(config.requires)
+
+    def with_requires(self, names: Iterable[str]) -> list[str]:
+        """These tools and every tool they require, dependencies first."""
         found: list[str] = []
 
         def visit(name: str) -> None:
@@ -102,7 +107,7 @@ class Catalog:
                     visit(dep)
                 found.append(name)
 
-        for name in config.requires:
+        for name in names:
             visit(name)
         return found
 

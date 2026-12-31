@@ -205,25 +205,32 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         if not requested:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
         check_tools(requested, catalog)
-        names = list(requested)
+        names = list(requested) if args.no_deps else catalog.with_requires(requested)
         installed = detect_all([catalog.tools[name] for name in names], state, paths)
-        unknown = [name for name in names if installed[name].source != "dot" and not requested.get(name)]
+        unknown = [n for n in names if installed[n].source != "dot" and not requested.get(n)]
         latest = latest_versions([catalog.tools[name] for name in unknown], paths)
-        plans = plan_installs(requested, names, catalog, latest, state, paths)
+        plans = plan_installs(requested, names, catalog, installed, latest, state, paths)
         show_installs(plans, paths)
         changes = [plan for plan in plans if plan.action == "install"]
         if changes and not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
-        backups = new_backups(paths)
+        backups, failed = new_backups(paths), [plan.tool.name for plan in plans if plan.action == "error"]
         say()
         for plan in changes:
             say(paint(f"installing {plan.tool.name} {plan.version}", BOLD))
-            carry_out(plan, state, backups, paths)
-            say(f"  {paint('done', GREEN)}")
-        profile.tools += [name for name in requested if name in state.tools]
+            try:
+                carry_out(plan, state, backups, paths)
+                say(f"  {paint('done', GREEN)}")
+            except (DotError, OSError) as e:
+                failed.append(plan.tool.name)
+                say(f"  {paint('failed', RED)}: {e}")
+        profile.tools += [name for name in requested if name in state.tools and name not in failed]
         save_profile(profile, paths)
-    return 0
+    skipped = [plan.tool.name for plan in plans if plan.action == "skip" and plan.asked and not args.all]
+    if failed or skipped:
+        say(paint(f"Not installed: {', '.join(failed + skipped)}", RED))
+    return 1 if failed or skipped else 0
 
 
 def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
@@ -238,7 +245,12 @@ def show_installs(plans: list[ToolPlan], paths: Paths) -> None:
         if plan.asset and plan.action == "install":
             size = f", {plan.asset.size / 1e6:.1f} MB" if plan.asset.size else ""
             note = f"{plan.asset.name}{size}" + ("" if plan.asset.sha256 else ", no checksum to check it against")
-        say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint(note, DIM)}")
+        if plan.action == "error":
+            say(f"  {paint('error  ', RED)}  {plan.tool.name}: {note}")
+        elif note:  # nothing to say about a tool that's here some other way
+            say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint(note, DIM)}")
+        elif plan.asked:
+            say(f"  {plan.action:<7}  {labels[plan.tool.name]:<{width}}  {paint('already here, not from dot', DIM)}")
     show_moves([path for plan in plans for path in plan.moves], "uninstall", paths)
 
 
@@ -263,11 +275,17 @@ def cmd_uninstall(args: argparse.Namespace, paths: Paths) -> int:
         if not confirm("Go ahead?", args.yes):
             say("Nothing changed.")
             return 0
+        failed = []
         for name in names:
-            uninstall(name, state, paths)
+            try:
+                uninstall(name, state, paths)
+            except OSError as e:
+                failed.append(name)
+                say(f"{paint('failed', RED)} {name}: {e}")
+                continue
             profile.tools = [t for t in profile.tools if t != name]
         save_profile(profile, paths)
-    return 0
+    return 1 if failed else 0
 
 
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
@@ -389,9 +407,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="*", metavar="CONFIG")
     p.add_argument("--all", action="store_true", help=f"every config in {FILE_NAME}")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before moving files aside")
-    p = add("install", cmd_install, "install tools")
+    p = add("install", cmd_install, "install tools, and the tools those require")
     p.add_argument("names", nargs="*", metavar="TOOL", help="TOOL for the latest version, or TOOL@VERSION")
     p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
+    p.add_argument("--no-deps", action="store_true", help="leave out the tools these require")
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("uninstall", cmd_uninstall, "remove tools dot installed and put back what they replaced")
     p.add_argument("names", nargs="+", metavar="TOOL")
