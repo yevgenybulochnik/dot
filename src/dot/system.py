@@ -40,5 +40,10 @@ def run(command: list[str | Path], timeout: int, env: dict[str, str] | None = No
     return out
 
 
+def run_here(command: list[str]) -> None:
+    """Run a program in dot's own terminal, so it can ask for things and show its output."""
+    subprocess.run(command, check=False)
+
+
 def last_lines(text: str, most: int = 8) -> str:
     return "\n".join(f"    {line}" for line in text.strip().splitlines()[-most:])

@@ -1,16 +1,19 @@
 """What every command that changes something does: show the plan, ask, carry it out, and say what's next."""
 
 import os
+import shlex
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dot import system
 from dot.catalog import Tool
 from dot.configs import LinkPlan, config_status, describe, link_config, missing_tools, short_destinations
 from dot.errors import DotError
 from dot.methods import METHODS
-from dot.methods.packages import how_to_install
+from dot.methods.packages import how_to_install, install_command, package_of
 from dot.output import BOLD, DIM, GREEN, RED, paint, say
 from dot.paths import Paths
 from dot.session import Session
@@ -71,9 +74,26 @@ def confirm(question: str, yes: bool) -> bool:
         return False
 
 
-def run_plans(plans: Plans, session: Session, yes: bool, not_done: str = "Not installed") -> int:
-    """The whole flow for the command line. Returns the exit code."""
-    if plans.tools or plans.configs:
+def run_plans(
+    plans: Plans,
+    session: Session,
+    yes: bool,
+    not_done: str = "Not installed",
+    replan: Callable[[], Plans] | None = None,
+) -> int:
+    """The whole flow for the command line. Returns the exit code.
+
+    With replan it runs the package manager first, and then makes the plans again: there's more to work with.
+    """
+    if replan and (command := install_command(plans.system, yes)):
+        show_plans(plans, session.paths, command)
+        if not confirm("Go ahead?", yes):
+            say("Nothing changed.")
+            return 0
+        say()
+        install_packages(command)
+        plans = replan()
+    elif plans.tools or plans.configs:
         show_plans(plans, session.paths)
         if plans.needs_a_yes and not confirm("Go ahead?", yes):
             say("Nothing changed.")
@@ -104,11 +124,14 @@ def carry_out_and_report(
 # --- the plan ---------------------------------------------------------------------
 
 
-def show_plans(plans: Plans, paths: Paths) -> None:
+def show_plans(plans: Plans, paths: Paths, command: list[str] | None = None) -> None:
+    """command is the package manager's, if it can be run."""
     say(paint("Plan", BOLD))
     lines: list[tuple[str, str, str]] = []  # action, name, note
     for plan in plans.tools:
         name = plan.tool.name
+        if command and plan.action == "skip" and package_of(plan.tool):
+            continue
         if plan.installs:
             name += f" {plan.old_version} -> {plan.version}" if plan.old_version else f" {plan.version}"
         # A tool that's here some other way only gets a line if it was asked for.
@@ -132,9 +155,19 @@ def show_plans(plans: Plans, paths: Paths) -> None:
             say(paint(f"Moved aside first (dot {undo} puts them back)", BOLD))
         for path in moves:
             say(f"  {paths.tilde(path)} ({describe(path, paths)})")
+    if command:
+        say(paint(f"System packages{' (needs sudo)' if command[0] == 'sudo' else ''}", BOLD))
+        say(f"  {shlex.join(command)}")
 
 
 # --- doing it ---------------------------------------------------------------------
+
+
+def install_packages(command: list[str]) -> None:
+    say(paint(f"$ {shlex.join(command)}", BOLD))
+    system.run_here(command)
+    say()
+
 
 DOING = {"install": "installing", "upgrade": "upgrading", "rollback": "rolling back"}
 
@@ -228,19 +261,19 @@ def show_next_steps(plans: Plans, result: Result, session: Session) -> None:
     if unlinked := [config.name for config in configs if config not in linked]:
         say(f"Not linked yet: dot link {' '.join(unlinked)}")
 
-    system = {tool.name: tool for tool in plans.system}
+    by_hand = {tool.name: tool for tool in plans.system}
     can_install: dict[str, Tool] = {}
     for plan in result.configs:
         needs = [catalog.tools[name] for name in missing_tools(plan.config, catalog, paths)]
         if needs:
             say(f"{plan.config.name} needs tools that aren't installed: {', '.join(tool.name for tool in needs)}")
         for tool in needs:
-            (can_install if METHODS[tool.method].installs else system)[tool.name] = tool
+            (can_install if METHODS[tool.method].installs else by_hand)[tool.name] = tool
     if can_install:
         say(f"To install them: dot install {' '.join(can_install)}")
-    if system:  # dot never runs these, because they need sudo
+    if by_hand:  # dot only runs these when it's told to, because they need sudo
         say("To install the system packages, run:")
-        for command in how_to_install(list(system.values())):
+        for command in how_to_install(list(by_hand.values())):
             say(f"  {command}")
 
 

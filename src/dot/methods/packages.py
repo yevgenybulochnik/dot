@@ -1,4 +1,4 @@
-"""System packages: they need sudo, so dot says what to run and never runs it."""
+"""System packages: they need sudo, so dot says what to run, and only runs it when it's told to."""
 
 import ctypes.util
 import shlex
@@ -31,12 +31,14 @@ def package_of(tool: Tool) -> str:
     return tool.apt if shutil.which("apt") else ""
 
 
-def install_command(tools: list[Tool]) -> list[str]:
+def install_command(tools: list[Tool], yes: bool = False) -> list[str]:
     """One command for everything the package manager has, or nothing if it has none of them."""
     packages = [word for tool in tools for word in package_of(tool).split()]
     if not packages:
         return []
-    return [*(["brew"] if system.OS == "macos" else ["sudo", "apt"]), "install", *packages]
+    if system.OS == "macos":
+        return ["brew", "install", *packages]
+    return ["sudo", "apt", "install", *(["-y"] if yes else []), *packages]
 
 
 def how_to_install(tools: list[Tool]) -> list[str]:

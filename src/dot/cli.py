@@ -15,7 +15,7 @@ from dot.latest import latest_versions
 from dot.output import BOLD, DIM, GREEN, paint, plural, print_table, say, since, warn
 from dot.paths import Paths
 from dot.remove import carry_out_removal, show_removal
-from dot.run import confirm, run_plans
+from dot.run import Plans, confirm, run_plans
 from dot.session import Session, left_behind, open_catalog, open_session
 from dot.state import State, load_profile, load_state, locked, save_profile, set_holds
 from dot.tools import detect_all, tool_note, tool_status
@@ -167,9 +167,13 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         if not requested:
             raise DotError("name the tools to install (dot list shows them), or pass --all")
         check_tools(requested, session.catalog)
-        plans = planning.install(requested, session, deps=not args.no_deps)
-        plans.strict = not args.all
-        return run_plans(plans, session, args.yes)
+
+        def plan() -> Plans:
+            plans = planning.install(requested, session, deps=not args.no_deps)
+            plans.strict = not args.all
+            return plans
+
+        return run_plans(plan(), session, args.yes, replan=plan if args.system else None)
 
 
 def cmd_upgrade(args: argparse.Namespace, paths: Paths) -> int:
@@ -231,6 +235,9 @@ def cmd_remove(args: argparse.Namespace, paths: Paths) -> int:
         return 1 if carry_out_removal(kind, names, state, profile, paths) else 0
 
 
+SYSTEM_HELP = "also install the system packages these need, with apt (uses sudo) or brew"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dot",
@@ -262,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("names", nargs="*", metavar="TOOL", help="TOOL for the latest version, or TOOL@VERSION")
     p.add_argument("--all", action="store_true", help=f"every tool in {FILE_NAME}")
     p.add_argument("--no-deps", action="store_true", help="leave out the tools these require")
+    p.add_argument("--system", action="store_true", help=SYSTEM_HELP)
     p.add_argument("-y", "--yes", action="store_true", help="don't ask before changing anything")
     p = add("upgrade", cmd_upgrade, "upgrade tools dot installed, except held and pinned ones")
     p.add_argument("names", nargs="*", metavar="TOOL")
