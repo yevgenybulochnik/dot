@@ -10,6 +10,13 @@ uv run ruff check
 uv run ruff format --check
 ```
 
+[pre-commit](https://pre-commit.com) runs ruff and checks the commit message each time you commit. Set it up once per clone, and it covers every worktree:
+
+```bash
+uv tool install pre-commit
+pre-commit install --allow-missing-config
+```
+
 ### Commits
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`.
