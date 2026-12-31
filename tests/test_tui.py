@@ -8,7 +8,8 @@ from textual.widgets import DataTable, Static
 
 from dot import cli
 from dot.errors import DotError
-from dot.tui import DotApp, run_tui
+from dot.state import load_state, locked
+from dot.tui import DotApp, ReviewScreen, run_tui
 
 
 class Screen:
@@ -34,6 +35,16 @@ class Screen:
     async def press(self, *keys: str) -> None:
         await self.pilot.press(*keys)
         await self.pilot.pause()
+
+    async def review(self, *keys: str) -> str:
+        """Press keys that open a review, and return its text."""
+        await self.pilot.press(*keys)
+        await self.until(lambda: isinstance(self.app.screen, ReviewScreen), "the review")
+        return str(self.app.screen.query_one("#review Static", Static).content)
+
+    async def back(self) -> None:
+        await self.pilot.press("escape")
+        await self.loaded()
 
     def rows(self, table: str = "tools") -> dict[str, str]:
         found = self.app.screen.query_one(f"#{table}", DataTable)
@@ -66,13 +77,43 @@ def tui(paths):
 
 
 @pytest.mark.parametrize("size", [(110, 34), (44, 20)])
-def test_the_tools(ready, tui, capsys, size):
+def test_install_shows_its_plan_first(ready, tui, home, capsys, size):
     async def steps(s: Screen) -> None:
         assert "- | 1.1 | ✗ missing" in s.rows()["demo"] and "not installed" in s.detail
+        assert "install  demo 1.1" in await s.review("i")
+        assert not (home / ".local/bin/demo").exists()
 
     capsys.readouterr()
     tui(steps, size)
     assert capsys.readouterr() == ("", "")  # all of it went to the interface
+
+
+def test_going_back_changes_nothing(ready, tui, paths, home):
+    async def steps(s: Screen) -> None:
+        await s.press("space")
+        assert "●" in s.rows()["demo"] and "1 selected" in s.main.sub_title
+        await s.review("i")
+        with pytest.raises(DotError, match="another dot is running"), locked(paths):
+            pass  # what's reviewed can't change under it
+        await s.back()
+        assert "●" in s.rows()["demo"]  # still selected
+        with locked(paths):
+            await s.press("i")
+            await s.until(lambda: "another dot is running" in s.messages)
+        await s.review("i")  # and it works again once the other one is done
+
+    tui(steps)
+    assert load_state(paths).tools == {} and not (home / ".local/bin/demo").exists()
+
+
+def test_nothing_to_change(ready, tui):
+    ready("install", "demo", "--yes")
+
+    async def steps(s: Screen) -> None:
+        assert "1.1 is already installed" in await s.review("i")
+        await s.back()
+
+    tui(steps)
 
 
 def test_what_dot_did_not_install(dot, tui, home, github):
@@ -81,6 +122,8 @@ def test_what_dot_did_not_install(dot, tui, home, github):
 
     async def steps(s: Screen) -> None:
         assert "system" in s.rows()["sh"] and "nope-dev" in s.rows()["nope"]
+        await s.press("j")
+        assert "sudo apt install nope-dev" in await s.review("i")
 
     tui(steps)
 
@@ -129,6 +172,7 @@ def test_without_a_connection(ready, tui, github):
 
     async def steps(s: Screen) -> None:
         assert "check failed: can't reach" in s.rows()["demo"]
+        assert "can't" in await s.review("i")
 
     tui(steps)
 
