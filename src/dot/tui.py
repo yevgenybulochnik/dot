@@ -304,6 +304,7 @@ class MainScreen(Screen[None]):
         Binding("U,shift+u", "select_upgrades", "Select upgrades"),
         Binding("u", "show_only('upgrades')", "Upgrades"),
         Binding("m", "show_only('missing')", "Missing"),
+        Binding("s", "sync", "Sync"),
         Binding("r", "refresh", "Refresh"),
     ]
     ON_ONE_TAB = {
@@ -580,6 +581,9 @@ class MainScreen(Screen[None]):
     def action_link(self) -> None:
         if names := self.chosen():
             self.change(lambda s: as_change("Link", planning.link(names, s), s))
+
+    def action_sync(self) -> None:
+        self.change(lambda s: as_change("Sync", planning.sync(s), s))
 
     def action_remove(self, kind: str) -> None:
         if not (names := self.chosen()):
