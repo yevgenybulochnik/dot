@@ -4,7 +4,7 @@ import difflib
 import re
 import shlex
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -13,6 +13,7 @@ from dot.paths import Paths
 
 FILE_NAME = "dot.toml"
 METHODS = ("github-release", "download", "uv-tool", "git", "system")
+VERSION = r"(\d+\.\d+(?:\.\d+)?)"  # how to find it in what a command prints
 
 CONFIG_FIELDS = {"description": str, "links": dict, "requires": list}
 TOOL_FIELDS = {
@@ -130,111 +131,263 @@ def load_catalog(folder: Path, paths: Paths) -> Catalog:
         raise DotError(f"{paths.tilde(folder)} has no {FILE_NAME}") from None
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise DotError(f"can't read {paths.tilde(file)}: {e}") from None
-    try:
-        return _parse(data, folder, paths)
-    except DotError as e:
-        raise DotError(f"{paths.tilde(file)}: {e}") from None
+    catalog, mistakes = _parse(data, folder, paths)
+    if len(mistakes) == 1:
+        raise DotError(f"{paths.tilde(file)}: {mistakes[0]}")
+    if mistakes:
+        raise DotError("\n  ".join([f"{paths.tilde(file)} has {len(mistakes)} mistakes:", *mistakes]))
+    return catalog
 
 
-def _parse(data: dict, folder: Path, paths: Paths) -> Catalog:
+def _parse(data: dict, folder: Path, paths: Paths) -> tuple[Catalog, list[str]]:
+    """The catalog and every mistake in it, except those that only follow from another one."""
+    mistakes: list[str] = []
+    catalog = Catalog(folder, {}, {})
+    # A tool counts as listed even if it has a mistake of its own, or its section's name does.
+    others = [entries for section, entries in data.items() if section != "config" and isinstance(entries, dict)]
+    listed = {name for entries in others for name in entries}
     for section, entries in data.items():
         if section not in ("tool", "config"):
-            raise DotError(f"use [tool.NAME] or [config.NAME], not [{section}]")
-        if not isinstance(entries, dict) or not all(isinstance(e, dict) for e in entries.values()):
-            raise DotError(f"[{section}] needs a name: [{section}.NAME]")
-        for name in entries:
-            if not re.fullmatch(r"\w[\w.+-]*", name):  # tools get a folder with their name
-                raise DotError(f'{section} name "{name}" can only have letters, numbers, and . _ + - after the first')
-    tools = {name: _tool(name, entry, paths) for name, entry in data.get("tool", {}).items()}
-    configs = {name: _config(name, entry, paths) for name, entry in data.get("config", {}).items()}
-    for kind, entries in (("tool", tools), ("config", configs)):
-        for entry in entries.values():
-            for dep in entry.requires:
-                if dep not in tools:
-                    raise DotError(f"{kind} {entry.name} requires {dep}, which isn't a tool here")
-    _check_loops(tools)
-    return Catalog(folder, tools, configs)
+            mistakes.append(f"use [tool.NAME] or [config.NAME], not [{section}]")
+            continue
+        if not isinstance(entries, dict) or not all(isinstance(entry, dict) for entry in entries.values()):
+            mistakes.append(f"[{section}] needs a name: [{section}.NAME]")
+            continue
+        for name, entry in entries.items():
+            check = _tool_mistakes if section == "tool" else _config_mistakes
+            found = [*_name_mistakes(section, name), *check(name, entry, paths)]
+            mistakes += [*found, *_missing_tools(f"{section} {name}", entry, listed)]
+            if found:
+                continue
+            if section == "tool":
+                catalog.tools[name] = _tool(name, entry, paths)
+            else:
+                catalog.configs[name] = _config(name, entry, paths)
+    if loop := _find_loop(catalog.tools):
+        mistakes.append("tools require each other in a loop: " + " -> ".join(loop))
+    return catalog, mistakes
 
 
-def _check_fields(where: str, entry: dict, fields: dict) -> None:
+# --- mistakes ---------------------------------------------------------------------
+
+
+def _name_mistakes(section: str, name: str) -> Iterator[str]:
+    if not re.fullmatch(r"\w[\w.+-]*", name):  # tools get a folder with their name
+        yield f'{section} name "{name}" can only have letters, numbers, and . _ + - after the first'
+
+
+def _missing_tools(where: str, entry: dict, listed: set[str]) -> Iterator[str]:
+    requires = entry.get("requires")
+    for dep in requires if isinstance(requires, list) else []:
+        if isinstance(dep, str) and dep not in listed:
+            yield f"{where} requires {dep}, which isn't a tool here"
+
+
+def _field_mistakes(where: str, entry: dict, fields: dict) -> Iterator[str]:
     for key, value in entry.items():
         if key not in fields:
             close = difflib.get_close_matches(key, fields, 1)
-            raise DotError(f"{where} has an unknown field, {key}" + (f" (did you mean {close[0]}?)" if close else ""))
-        if not isinstance(value, fields[key]):
-            raise DotError(f"{where}: {key} must be {TYPE_NAMES[fields[key]]}")
-        if isinstance(value, list) and not all(isinstance(item, str) for item in value):
-            raise DotError(f"{where}: {key} must be a list of text in quotes")
+            yield f"{where} has an unknown field, {key}" + (f" (did you mean {close[0]}?)" if close else "")
+        elif not isinstance(value, fields[key]):
+            yield f"{where}: {key} must be {TYPE_NAMES[fields[key]]}"
+        elif isinstance(value, list) and not all(isinstance(item, str) for item in value):
+            yield f"{where}: {key} must be a list of text in quotes"
+
+
+def _tool_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
+    where = f"tool {name}"
+    if fields := [*_field_mistakes(where, entry, TOOL_FIELDS)]:
+        yield from fields  # anything else could be because of these
+        return
+    method = _method(entry)
+    if method not in METHODS:
+        yield f"{where} has an unknown method, {method} (use one of {', '.join(METHODS)})"
+        return
+    if method == "git" and bool(entry.get("url")) == bool(entry.get("repo")):
+        yield f"{where} needs a url or a repo (one of them)"
+    if method == "git" and entry.get("url") and entry.get("pin"):
+        yield f"{where} follows a url, so it can't have a pin (use repo to follow release tags)"
+    if method == "download" and entry.get("source") != "go":
+        yield f'{where} needs a source dot knows: source = "go"'
+    if entry.get("only", "linux") not in ("linux", "macos"):
+        yield f"{where}: only must be linux or macos"
+    yield from _bin_mistakes(where, method, _bins(name, entry))
+    if method == "github-release" and (missing := [key for key in ("repo", "asset") if key not in entry]):
+        yield f"{where} needs {' and '.join(missing)} to install it from GitHub releases"
+    if "repo" in entry and not re.fullmatch(r"[\w.-]+/[\w.-]+", entry["repo"]):
+        yield f'{where}: repo must be "owner/name", as on GitHub'
+    if unknown := [p for p in re.findall(r"\{[^{}]*\}", entry.get("asset", "")) if p not in ("{os}", "{arch}")]:
+        only = "only {os} and {arch} (* matches anything else, like the version)"
+        yield f"{where}: asset can't use {', '.join(unknown)}, {only}"
+    for key in ("os", "arch"):
+        if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
+            yield f"{where}: {key} must map names to text in quotes"
+    for pattern in entry.get("man", []):
+        if not _is_inside(pattern):
+            yield _not_inside(where, "man", pattern)
+    for shell, source in entry.get("completions", {}).items():
+        if shell not in ("zsh", "bash"):
+            yield f"{where}: completions can be for zsh or bash, not {shell}"
+        elif not isinstance(source, str) and not _is_command(source):
+            yield f'{where}: {shell} completions must be a path in the release or {{ cmd = "..." }}'
+    yield from _skill_mistakes(where, method, _skills(entry))
+    yield from _version_mistakes(where, name, entry)
+    yield from _path_mistakes(where, entry.get("elsewhere", []), paths)
+
+
+def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
+    if method in ("github-release", "download", "uv-tool") and not bins:
+        yield f"{where} needs at least one bin"
+    for command, path in bins.items():
+        if not command or "/" in command or not isinstance(path, str):
+            yield f"{where}: bin must be paths in the release, or a table of command = path"
+        elif not _is_inside(path):
+            yield _not_inside(where, "bin", path)
+
+
+def _skill_mistakes(where: str, method: str, skills: dict) -> Iterator[str]:
+    if skills and method not in ("github-release", "download", "git"):
+        yield f"{where} can't have skills: only releases and git tools can"
+        return
+    for name, source in skills.items():
+        if not name and source == ".":
+            yield f'{where}: skill "." has no name, so give it a name: skills = {{ NAME = "." }}'
+        elif not re.fullmatch(r"\w[\w.-]*", name):
+            yield f'{where}: "{name}" can\'t be the name of a skill'
+        elif isinstance(source, str):
+            if source != "." and not _is_inside(source):  # "." when the whole repository is the skill
+                yield _not_inside(where, "skills", source)
+        elif method == "git":  # it has no program that dot could ask
+            yield f"{where}: skill {name} must be a folder in the checkout"
+        elif not _is_command(source):
+            yield f'{where}: skill {name} must be a folder in the release or {{ cmd = "..." }}'
+
+
+def _version_mistakes(where: str, name: str, entry: dict) -> Iterator[str]:
+    """In the commands dot runs, and in how it finds the version in what they print."""
+    printed = [*entry.get("completions", {}).values(), *_skills(entry).values()]
+    for command in [*(source["cmd"] for source in printed if _is_command(source)), entry.get("version_cmd", name)]:
+        try:
+            if not shlex.split(command):
+                yield f"{where}: version_cmd is empty"
+        except ValueError as e:
+            yield f"{where}: can't read the command {command}: {e}"
+    try:
+        if re.compile(entry.get("version_regex", VERSION)).groups < 1:
+            yield f"{where}: version_regex needs (...) around the version"
+    except re.error as e:
+        yield f"{where}: version_regex isn't a valid pattern: {e}"
+
+
+def _config_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
+    where = f"config {name}"
+    if fields := [*_field_mistakes(where, entry, CONFIG_FIELDS)]:
+        yield from fields
+        return
+    if not entry.get("links"):
+        yield f"{where} links nothing"
+    for source, to in entry.get("links", {}).items():
+        yield from _link_mistakes(where, source, to, paths)
+
+
+def _link_mistakes(where: str, source: str, to: object, paths: Paths) -> Iterator[str]:
+    destinations = _destinations(to)
+    if not isinstance(destinations, list) or not all(isinstance(d, str) for d in destinations) or not destinations:
+        hint = f' (put "{source}..." in quotes if its name has a dot)' if isinstance(to, dict) else ""
+        yield f'{where}: "{source}" must link to a path or a list of paths{hint}'
+        return
+    path = source.removesuffix("/*")
+    if "*" in path:
+        yield f'{where}: "{source}" can only use * as a whole last part, like "folder/*"'
+    elif not _is_inside(path):
+        yield f'{where}: "{source}" must be a path inside the dotfiles folder'
+    yield from _path_mistakes(where, destinations, paths)
+
+
+def _path_mistakes(where: str, texts: list[str], paths: Paths) -> Iterator[str]:
+    for text in texts:
+        try:
+            paths.expand(text)
+        except DotError as e:
+            yield f"{where}: {e}"
+
+
+def _not_inside(where: str, key: str, path: str) -> str:
+    return f'{where}: {key} "{path}" must be a path inside the release'
+
+
+def _is_inside(path: str) -> bool:
+    parts = PurePosixPath(path).parts
+    return bool(parts) and ".." not in parts and not PurePosixPath(path).is_absolute()
+
+
+def _is_command(value: object) -> bool:
+    """Whether it's { cmd = "..." }, for something the tool itself prints."""
+    return isinstance(value, dict) and list(value) == ["cmd"] and isinstance(value["cmd"], str) and bool(value["cmd"])
+
+
+def _find_loop(tools: dict[str, Tool]) -> list[str]:
+    done: set[str] = set()
+
+    def visit(name: str, trail: tuple[str, ...]) -> list[str]:
+        if name in trail:
+            return [*trail[trail.index(name) :], name]
+        if name in tools and name not in done:
+            for dep in tools[name].requires:
+                if loop := visit(dep, (*trail, name)):
+                    return loop
+            done.add(name)
+        return []
+
+    return next((loop for name in tools if (loop := visit(name, ()))), [])
+
+
+# --- entries without mistakes -----------------------------------------------------
+
+
+def _method(entry: dict) -> str:
+    return entry.get("method", "github-release")
+
+
+def _bins(name: str, entry: dict) -> dict[str, str]:
+    return _named(entry.get("bin", [] if _method(entry) == "git" or "lib" in entry else [name]))
+
+
+def _skills(entry: dict) -> dict[str, str | dict]:
+    return _named(entry.get("skills", []))
+
+
+def _named(value: list | dict) -> dict:
+    """A list of paths as a table, where each one's name is the last part of its path."""
+    return {PurePosixPath(path).name: path for path in value} if isinstance(value, list) else value
+
+
+def _destinations(to: object) -> object:
+    return [to] if isinstance(to, str) else to
 
 
 def _tool(name: str, entry: dict, paths: Paths) -> Tool:
-    where = f"tool {name}"
-    _check_fields(where, entry, TOOL_FIELDS)
-    method = entry.get("method", "github-release")
-    if method not in METHODS:
-        raise DotError(f"{where} has an unknown method, {method} (use one of {', '.join(METHODS)})")
-    if method == "git" and bool(entry.get("url")) == bool(entry.get("repo")):
-        raise DotError(f"{where} needs a url or a repo (one of them)")
-    if method == "git" and entry.get("url") and entry.get("pin"):
-        raise DotError(f"{where} follows a url, so it can't have a pin (use repo to follow release tags)")
-    if method == "download" and entry.get("source") != "go":
-        raise DotError(f'{where} needs a source dot knows: source = "go"')
-    if entry.get("only", "linux") not in ("linux", "macos"):
-        raise DotError(f"{where}: only must be linux or macos")
-    bins = _bins(where, entry.get("bin", [] if method == "git" or "lib" in entry else [name]))
-    if method == "github-release" and (missing := [key for key in ("repo", "asset") if key not in entry]):
-        raise DotError(f"{where} needs {' and '.join(missing)} to install it from GitHub releases")
-    if method in ("github-release", "download", "uv-tool") and not bins:
-        raise DotError(f"{where} needs at least one bin")
-    if "repo" in entry and not re.fullmatch(r"[\w.-]+/[\w.-]+", entry["repo"]):
-        raise DotError(f'{where}: repo must be "owner/name", as on GitHub')
-    if unknown := [p for p in re.findall(r"\{[^{}]*\}", entry.get("asset", "")) if p not in ("{os}", "{arch}")]:
-        only = "only {os} and {arch} (* matches anything else, like the version)"
-        raise DotError(f"{where}: asset can't use {', '.join(unknown)}, {only}")
-    for key in ("os", "arch"):
-        if not all(isinstance(value, str) for value in entry.get(key, {}).values()):
-            raise DotError(f"{where}: {key} must map names to text in quotes")
-    for shell, source in entry.get("completions", {}).items():
-        if shell not in ("zsh", "bash"):
-            raise DotError(f"{where}: completions can be for zsh or bash, not {shell}")
-        if not isinstance(source, str) and not _is_command(source):
-            raise DotError(f'{where}: {shell} completions must be a path in the release or {{ cmd = "..." }}')
-    skills = _skills(where, method, entry.get("skills", []))
-    printed = [*entry.get("completions", {}).values(), *skills.values()]
-    commands = [source["cmd"] for source in printed if isinstance(source, dict)]
-    for command in [*commands, entry.get("version_cmd", name)]:
-        try:
-            words = shlex.split(command)
-        except ValueError as e:
-            raise DotError(f"{where}: can't read the command {command}: {e}") from None
-        if not words:
-            raise DotError(f"{where}: version_cmd is empty")
-    try:
-        regex = re.compile(entry.get("version_regex", r"(\d+\.\d+(?:\.\d+)?)"))
-    except re.error as e:
-        raise DotError(f"{where}: version_regex isn't a valid pattern: {e}") from None
-    if regex.groups < 1:
-        raise DotError(f"{where}: version_regex needs (...) around the version")
+    bins = _bins(name, entry)
     return Tool(
         name=name,
-        method=method,
+        method=_method(entry),
         description=entry.get("description", ""),
         bins=bins,
         requires=tuple(entry.get("requires", [])),
         version_command=entry.get("version_cmd", f"{next(iter(bins), name)} --version"),
-        version_regex=regex.pattern,
+        version_regex=entry.get("version_regex", VERSION),
         lib=entry.get("lib"),
         only=entry.get("only"),
-        elsewhere=tuple(_expand(where, folder, paths) for folder in entry.get("elsewhere", [])),
+        elsewhere=tuple(paths.expand(folder) for folder in entry.get("elsewhere", [])),
         repo=entry.get("repo", ""),
         asset=entry.get("asset", ""),
         os=entry.get("os", {}),
         arch=entry.get("arch", {}),
         tag_prefix=entry.get("tag_prefix", ""),
         pin=entry.get("pin"),
-        man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
+        man=tuple(entry.get("man", [])),
         completions=entry.get("completions", {}),
-        skills=skills,
+        skills=_skills(entry),
         source=entry.get("source", ""),
         package=entry.get("package", name),
         url=entry.get("url", ""),
@@ -245,91 +398,9 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
     )
 
 
-def _bins(where: str, value: list | dict) -> dict[str, str]:
-    if isinstance(value, list):
-        value = {PurePosixPath(path).name: path for path in value}
-    for command, path in value.items():
-        if not command or "/" in command or not isinstance(path, str):
-            raise DotError(f"{where}: bin must be paths in the release, or a table of command = path")
-        _inside(where, "bin", path)
-    return value
-
-
-def _is_command(value: object) -> bool:
-    """Whether it's { cmd = "..." }, for something the tool itself prints."""
-    return isinstance(value, dict) and list(value) == ["cmd"] and isinstance(value["cmd"], str) and bool(value["cmd"])
-
-
-def _skills(where: str, method: str, value: list | dict) -> dict[str, str | dict]:
-    if value and method not in ("github-release", "download", "git"):
-        raise DotError(f"{where} can't have skills: only releases and git tools can")
-    if isinstance(value, list):
-        if "." in value:
-            raise DotError(f'{where}: skill "." has no name, so give it a name: skills = {{ NAME = "." }}')
-        value = {PurePosixPath(path).name: path for path in value}
-    for name, source in value.items():
-        if not re.fullmatch(r"\w[\w.-]*", name):
-            raise DotError(f'{where}: "{name}" can\'t be the name of a skill')
-        if isinstance(source, str):
-            if source != ".":  # the whole repository is the skill
-                _inside(where, "skills", source)
-        elif method == "git":  # it has no program that dot could ask
-            raise DotError(f"{where}: skill {name} must be a folder in the checkout")
-        elif not _is_command(source):
-            raise DotError(f'{where}: skill {name} must be a folder in the release or {{ cmd = "..." }}')
-    return value
-
-
-def _inside(where: str, key: str, path: str) -> str:
-    parts = PurePosixPath(path).parts
-    if not parts or ".." in parts or PurePosixPath(path).is_absolute():
-        raise DotError(f'{where}: {key} "{path}" must be a path inside the release')
-    return path
-
-
 def _config(name: str, entry: dict, paths: Paths) -> Config:
-    where = f"config {name}"
-    _check_fields(where, entry, CONFIG_FIELDS)
-    if not entry.get("links"):
-        raise DotError(f"{where} links nothing")
-    return Config(
-        name=name,
-        description=entry.get("description", ""),
-        links=tuple(_link(where, source, to, paths) for source, to in entry["links"].items()),
-        requires=tuple(entry.get("requires", [])),
-    )
-
-
-def _link(where: str, source: str, to: object, paths: Paths) -> LinkSpec:
-    destinations = [to] if isinstance(to, str) else to
-    if not isinstance(destinations, list) or not all(isinstance(d, str) for d in destinations) or not destinations:
-        hint = f' (put "{source}..." in quotes if its name has a dot)' if isinstance(to, dict) else ""
-        raise DotError(f'{where}: "{source}" must link to a path or a list of paths{hint}')
-    path = source.removesuffix("/*")
-    if "*" in path:
-        raise DotError(f'{where}: "{source}" can only use * as a whole last part, like "folder/*"')
-    if PurePosixPath(path).is_absolute() or ".." in PurePosixPath(path).parts or not PurePosixPath(path).parts:
-        raise DotError(f'{where}: "{source}" must be a path inside the dotfiles folder')
-    return LinkSpec(path, path != source, tuple(_expand(where, d, paths) for d in destinations))
-
-
-def _expand(where: str, text: str, paths: Paths) -> Path:
-    try:
-        return paths.expand(text)
-    except DotError as e:
-        raise DotError(f"{where}: {e}") from None
-
-
-def _check_loops(tools: dict[str, Tool]) -> None:
-    done: set[str] = set()
-
-    def visit(name: str, trail: tuple[str, ...]) -> None:
-        if name in trail:
-            raise DotError("tools require each other in a loop: " + " -> ".join([*trail[trail.index(name) :], name]))
-        if name not in done:
-            for dep in tools[name].requires:
-                visit(dep, (*trail, name))
-            done.add(name)
-
-    for name in tools:
-        visit(name, ())
+    links = []
+    for source, to in entry["links"].items():
+        path = source.removesuffix("/*")
+        links.append(LinkSpec(path, path != source, tuple(paths.expand(d) for d in _destinations(to))))
+    return Config(name, entry.get("description", ""), tuple(links), tuple(entry.get("requires", [])))
