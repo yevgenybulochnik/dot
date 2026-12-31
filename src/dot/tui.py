@@ -18,16 +18,16 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, Static
+from textual.widgets import DataTable, Footer, Header, RichLog, Static
 
 from dot import planning
 from dot.errors import DotError
 from dot.latest import Latest, is_fresh, latest_versions
 from dot.methods import METHODS
 from dot.methods.base import Installed
-from dot.output import lines_to, plural, say, since
+from dot.output import RED, lines_to, paint, plural, say, since
 from dot.paths import Paths
-from dot.run import Plans, carry_out_and_report, show_plans
+from dot.run import Plans, Progress, carry_out_and_report, show_plans
 from dot.session import Session, open_session
 from dot.state import locked
 from dot.tools import detect_all, tool_note, tool_status
@@ -103,9 +103,11 @@ def look(paths: Paths) -> Overview:
 
 @dataclass
 class Change:
-    """Something to review."""
+    """Something to review, and then carry out."""
 
     title: str
+    rows: list[tuple[str, str, str]]  # tool or config, its name, and what will happen to it
+    carry_out: Callable[[Progress], object]
     lines: list[str] = field(default_factory=list)  # what the commands would print before asking
 
 
@@ -115,7 +117,8 @@ def as_change(title: str, plans: Plans, session: Session) -> Change:
         say()
     if not plans.has_changes:  # nothing to ask, but there may be system packages to install, or a problem
         carry_out_and_report(plans, session)
-    return Change(title)
+    rows = [("tool", plan.tool.name, plan.action) for plan in plans.tools if plan.changes]
+    return Change(title, rows, lambda progress: carry_out_and_report(plans, session, progress=progress))
 
 
 # --- vim keys, on top of the arrow and page keys Textual already has ----------------
@@ -150,6 +153,11 @@ class VimScroll(VerticalScroll):
         self.scroll_relative(y=direction * max(1, self.scrollable_content_region.height // 2), animate=False)
 
 
+class VimLog(RichLog):
+    BINDINGS = VimScroll.BINDINGS
+    action_half_page = VimScroll.action_half_page
+
+
 # --- reviewing and running a change -----------------------------------------------
 
 
@@ -157,6 +165,7 @@ class ReviewScreen(Screen[bool]):
     """What will happen, before anything does."""
 
     BINDINGS = [
+        Binding("enter", "dismiss(True)", "Go ahead", priority=True),
         Binding("escape", "dismiss(False)", "Back", priority=True),
     ]
 
@@ -171,11 +180,72 @@ class ReviewScreen(Screen[bool]):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.sub_title = self.change.title
+        self.sub_title = f"{self.change.title}: go ahead?" if self.change.rows else "Nothing to change"
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        return action != "dismiss" or parameters != (True,) or bool(self.change.rows)
+
+
+class ScreenProgress(Progress):
+    def __init__(self, screen: RunScreen):
+        self.screen = screen
+
+    def update(self, kind: str, name: str, worked: bool | None) -> None:
+        self.screen.app.call_from_thread(self.screen.show_progress, f"{kind} {name}", worked)
 
 
 class RunScreen(Screen[None]):
     """A row for each tool or config, and what the commands would print."""
+
+    BINDINGS = [
+        Binding("enter,escape", "close", "Back to the list", priority=True),
+    ]
+    AUTO_FOCUS = "#log"  # so j and k scroll it
+
+    def __init__(self, change: Change):
+        super().__init__()
+        self.change, self.progress, self.finished = change, ScreenProgress(self), False
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield DataTable(id="progress", cursor_type="none")
+        yield VimLog(id="log", wrap=True, min_width=20)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.sub_title = f"{self.change.title}: working…"
+        table = self.query_one("#progress", DataTable)
+        for label in ("Name", "Action", "Progress"):
+            table.add_column(label, key=label.lower(), width=12 if label == "Progress" else None)
+        for kind, name, action in self.change.rows:
+            table.add_row(name, action, Text("waiting", style="dim"), key=f"{kind} {name}")
+        self.carry_out()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        return action != "close" or self.finished
+
+    @work
+    async def carry_out(self) -> None:
+        try:
+            with lines_to(lambda line: self.app.call_from_thread(self.log_line, line)):
+                await in_thread(lambda: self.change.carry_out(self.progress))
+        except Exception as e:  # noqa: BLE001 - show what went wrong, and let them go back to the list
+            self.log_line(paint(f"failed: {str(e) or type(e).__name__}", RED))
+        self.finished = True
+        self.sub_title = f"{self.change.title}: finished"
+        self.refresh_bindings()
+
+    def log_line(self, line: str) -> None:
+        self.query_one(RichLog).write(Text.from_ansi(line))
+
+    def show_progress(self, key: str, worked: bool | None) -> None:
+        table = self.query_one("#progress", DataTable)
+        label = {None: ("working…", "cyan"), True: ("done", "green"), False: ("failed", "red")}[worked]
+        table.update_cell(key, "progress", Text(*label))
+        table.scroll_to(y=max(0, table.get_row_index(key) - 1), animate=False)
+
+    def action_close(self) -> None:
+        self.dismiss()
 
 
 # --- the list ---------------------------------------------------------------------
@@ -345,7 +415,7 @@ class MainScreen(Screen[None]):
 
     @work(group="change")
     async def change(self, plan: Callable[[Session], Change]) -> None:
-        """Plan it and review it. dot's lock is held all the way, so nothing changes under the plan."""
+        """Plan it, review it, do it. dot's lock is held all the way, so the plan still holds when it's carried out."""
         if self.changing:
             return
 
@@ -356,15 +426,20 @@ class MainScreen(Screen[None]):
             change.lines = lines
             return change
 
-        self.changing = True
+        self.changing, ran = True, False
         self.sub_title = "working out the plan…"
         try:
             with locked(self.paths):
-                await self.app.push_screen_wait(ReviewScreen(await in_thread(prepare)))
+                change = await in_thread(prepare)
+                if ran := await self.app.push_screen_wait(ReviewScreen(change)):
+                    await self.app.push_screen_wait(RunScreen(change))
         except (DotError, OSError) as e:
             self.notify(str(e), severity="error", timeout=15)
         finally:
             self.changing = False
+        if ran:
+            self.selected = set()
+            self.load()
         self.show_summary()
 
 
@@ -378,6 +453,8 @@ class DotApp(App[None]):
     #detail { height: 9; padding: 0 1; border-top: solid $primary; }
     .-short #detail { height: 5; }
     #review { padding: 1 2; }
+    #progress { height: auto; max-height: 50%; }
+    #log { height: 1fr; padding: 0 1; border-top: solid $primary; }
     """
     BINDINGS = [
         Binding("question_mark", "toggle_help", "Keys"),

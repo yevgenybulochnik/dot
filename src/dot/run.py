@@ -48,6 +48,13 @@ class Result:
     failed_configs: list[str] = field(default_factory=list)
 
 
+class Progress:
+    """Told how each tool and config is going. The command line only needs the printed lines, so this does nothing."""
+
+    def update(self, kind: str, name: str, worked: bool | None) -> None:
+        """worked is None when it starts."""
+
+
 def confirm(question: str, yes: bool) -> bool:
     if yes:
         return True
@@ -70,8 +77,10 @@ def run_plans(plans: Plans, session: Session, yes: bool, not_done: str = "Not in
     return carry_out_and_report(plans, session, not_done)
 
 
-def carry_out_and_report(plans: Plans, session: Session, not_done: str = "Not installed") -> int:
-    result = carry_out_plans(plans, session)
+def carry_out_and_report(
+    plans: Plans, session: Session, not_done: str = "Not installed", progress: Progress | None = None
+) -> int:
+    result = carry_out_plans(plans, session, progress or Progress())
     show_next_steps(plans, result, session)
     if result.failed_tools:
         say(paint(f"{not_done}: {', '.join(result.failed_tools)}", RED))
@@ -120,7 +129,7 @@ def show_plans(plans: Plans, paths: Paths) -> None:
 DOING = {"install": "installing", "upgrade": "upgrading", "rollback": "rolling back"}
 
 
-def carry_out_plans(plans: Plans, session: Session) -> Result:
+def carry_out_plans(plans: Plans, session: Session, progress: Progress) -> Result:
     """Tools first, then configs. One failure doesn't stop the rest, and state is saved after each."""
     paths, state, profile = session.paths, session.state, session.profile
     backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
@@ -132,28 +141,34 @@ def carry_out_plans(plans: Plans, session: Session) -> Result:
         for plan in plans.tools:
             if not plan.changes:
                 continue
+            progress.update("tool", plan.tool.name, None)
             to = "to " if plan.action == "rollback" else ""
             say(paint(f"{DOING.get(plan.action, 'updating')} {plan.tool.name} {to}{plan.version}", BOLD))
             try:
                 carry_out(plan, state, backups, paths)
             except (DotError, OSError) as e:
                 result.failed_tools.append(plan.tool.name)
+                progress.update("tool", plan.tool.name, False)
                 say(f"  {paint('failed', RED)}: {e}")
                 continue
             result.tools.append(plan)
             _update_hold(plan, session)
+            progress.update("tool", plan.tool.name, True)
             say(f"  {paint('done', GREEN)}")
         for plan in plans.configs:
             if plan.error:
                 continue
+            progress.update("config", plan.config.name, None)
             was_done = plan.is_done
             try:
                 link_config(plan, session.catalog, state, backups, paths)
             except (DotError, OSError) as e:
                 result.failed_configs.append(plan.config.name)
+                progress.update("config", plan.config.name, False)
                 say(f"{paint('failed', RED)} {plan.config.name}: {e}")
                 continue
             result.configs.append(plan)
+            progress.update("config", plan.config.name, True)
             say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
     finally:  # also when it's interrupted: what got done stays in the profile
         if plans.remember:
