@@ -75,3 +75,17 @@ def test_tool_uv_already_has_is_adopted(uv, home):
     assert "adopt" in uv("install", "lint")  # nothing changes, so nothing to ask
     assert "tool install" not in (home / "uv-log").read_text().split("lint==1.2")[1]
     assert "1.2        1.5     ↑ upgrade" in row(uv, "lint")
+
+
+def test_uv_tool_removed_or_changed_behind_dots_back(uv, home):
+    uv("install", "lint", "--yes")
+    subprocess.run([home / "fake/uv", "tool", "uninstall", "lint"], check=True)
+    assert "files are missing" in row(uv, "lint")
+    uv("uninstall", "lint", "--yes")
+    uv("install", "lint", "--yes")
+    uv.toml('[tool.lint]\nmethod = "system"\n')
+    assert "dot installed it as uv-tool lint, and dot.toml has changed" in row(uv, "lint")
+    assert "dot.toml has changed" in uv("install", "lint", "--yes", code=1)
+    uv.toml("")
+    uv("uninstall", "lint", "--yes")
+    assert not (home / ".local/bin/lint").exists()
