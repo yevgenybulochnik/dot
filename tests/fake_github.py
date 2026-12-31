@@ -1,5 +1,6 @@
 """A small GitHub on localhost: releases/latest, the releases API and downloads."""
 
+import hashlib
 import io
 import json
 import tarfile
@@ -36,6 +37,8 @@ class FakeGitHub:
     def __init__(self):
         self.releases: dict[tuple[str, str], dict[str, bytes]] = {}  # (repo, tag) -> file name -> contents
         self.latest: dict[str, str] = {}
+        self.digests = True
+        self.corrupt = False  # serve files that don't match their checksum
         github = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -72,6 +75,7 @@ class FakeGitHub:
                     "name": name,
                     "browser_download_url": f"{self.url}/get/{repo}/{tag}/{name}",
                     "size": len(data),
+                    "digest": f"sha256:{hashlib.sha256(data).hexdigest()}" if self.digests else None,
                 }
                 for name, data in self.releases[repo, tag].items()
             ]
@@ -80,7 +84,7 @@ class FakeGitHub:
             return 302, {"Location": path.replace("/get/", "/storage/")}, b""
         if parts[0] == "storage":
             data = self.releases["/".join(parts[1:3]), "/".join(parts[3:-1])][parts[-1]]
-            return 200, {}, data
+            return 200, {}, data[:-1] + b"?" if self.corrupt else data
         repo = "/".join(parts[:2])
         if repo not in self.latest:
             return 404, {}, b""

@@ -40,7 +40,7 @@ def row(dot, name: str, *args: str) -> str:
 def test_install_and_uninstall(ready, home, paths, github):
     assert "✗ missing" in row(ready, "demo")
     out = ready("install", "demo", "--yes")
-    assert "demo 1.1  demo-1.1-linux-amd64.tar.gz" in out
+    assert "demo 1.1  demo-1.1-linux-amd64.tar.gz" in out and "warning" not in out
     assert run(home) == "demo 1.1"
     assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.1", "current"]
     assert 'tools = ["demo"]' in paths.profile.read_text()
@@ -86,6 +86,17 @@ def test_a_program_already_there_is_put_back(ready, home):
     assert run(home) == "demo 1.1"
     ready("uninstall", "demo", "--yes")
     assert run(home) == "mine 0.9"
+
+
+def test_a_bad_download_changes_nothing(ready, home, github):
+    ready("install", "demo@1.0", "--yes")
+    github.corrupt = True
+    assert "doesn't match its published checksum" in ready("install", "demo@1.1", "--yes", code=1)
+    assert run(home) == "demo 1.0"
+    assert sorted(p.name for p in (home / ".local/share/dot/demo").iterdir()) == ["1.0", "current"]
+    github.corrupt, github.digests = False, False
+    out = ready("install", "demo@1.1", "--yes")
+    assert "no checksum to check it against" in out and "couldn't be checked" in out
 
 
 def test_uninstall_works_without_the_catalog(ready, home):
