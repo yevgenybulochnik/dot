@@ -1,11 +1,15 @@
 """What dot remembers: state.json (what it linked) and profile.toml (what this machine uses)."""
 
+import fcntl
 import json
 import os
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dot.errors import DotError
 from dot.paths import Paths
 
 
@@ -27,6 +31,18 @@ class State:
 class Profile:
     dotfiles: str | None = None
     configs: list[str] = field(default_factory=list)
+
+
+@contextmanager
+def locked(paths: Paths) -> Iterator[None]:
+    """Held from reading the state until it's saved, so two runs can't undo each other's changes."""
+    paths.state.mkdir(parents=True, exist_ok=True)
+    with open(paths.state / "lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise DotError("another dot is running (or waiting for an answer): finish that one first") from None
+        yield
 
 
 def _replace(path: Path, text: str) -> None:

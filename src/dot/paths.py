@@ -12,7 +12,7 @@ class Paths:
     home: Path
     config: Path  # ~/.config, for every program
     data: Path  # ~/.local/share, for every program
-    state: Path  # dot's own folder: state.json and the backups
+    state: Path  # dot's own folder: state.json, the lock and the backups
 
     @classmethod
     def from_env(cls) -> Paths:

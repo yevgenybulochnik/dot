@@ -19,7 +19,7 @@ from dot.configs import (
 from dot.errors import DotError
 from dot.output import BOLD, DIM, GREEN, paint, plural, print_table, say, warn
 from dot.paths import Paths
-from dot.state import load_profile, load_state, save_profile
+from dot.state import load_profile, load_state, locked, save_profile
 
 
 def open_catalog(paths: Paths) -> Catalog:
@@ -47,9 +47,10 @@ def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
     if not folder.is_dir():
         raise DotError(f"{paths.tilde(folder)} isn't a folder")
     catalog = load_catalog(folder, paths)
-    profile = load_profile(paths)
-    profile.dotfiles = paths.tilde(folder)
-    save_profile(profile, paths)
+    with locked(paths):
+        profile = load_profile(paths)
+        profile.dotfiles = paths.tilde(folder)
+        save_profile(profile, paths)
     found = f"{plural(len(catalog.configs), 'config')} and {plural(len(catalog.tools), 'tool')}"
     say(f"dot now uses {paths.tilde(folder / FILE_NAME)}: {found}. See them with dot list.")
     if os.environ.get("DOT_DIR"):
@@ -98,24 +99,25 @@ def check_configs(names: list[str], catalog: Catalog) -> None:
 
 
 def cmd_link(args: argparse.Namespace, paths: Paths) -> int:
-    catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
-    names = list(catalog.configs) if args.all else list(dict.fromkeys(args.names))
-    if not names:
-        raise DotError("name the configs to link (dot list shows them), or pass --all")
-    check_configs(names, catalog)
-    plans = plan_links([catalog.configs[name] for name in names], catalog)
-    show_plans(plans, paths)
-    if any(plan.moves for plan in plans) and not confirm("Go ahead?", args.yes):
-        say("Nothing changed.")
-        return 0
-    backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
-    say()
-    for plan in plans:
-        was_done = plan.is_done
-        link_config(plan, state, backups, paths)
-        say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
-    profile.configs += names
-    save_profile(profile, paths)
+    with locked(paths):
+        catalog, state, profile = open_catalog(paths), load_state(paths), load_profile(paths)
+        names = list(catalog.configs) if args.all else list(dict.fromkeys(args.names))
+        if not names:
+            raise DotError("name the configs to link (dot list shows them), or pass --all")
+        check_configs(names, catalog)
+        plans = plan_links([catalog.configs[name] for name in names], catalog)
+        show_plans(plans, paths)
+        if any(plan.moves for plan in plans) and not confirm("Go ahead?", args.yes):
+            say("Nothing changed.")
+            return 0
+        backups = paths.backups / time.strftime("%Y%m%d-%H%M%S")
+        say()
+        for plan in plans:
+            was_done = plan.is_done
+            link_config(plan, state, backups, paths)
+            say(f"{paint('already linked' if was_done else 'linked', GREEN)} {plan.config.name}")
+        profile.configs += names
+        save_profile(profile, paths)
     return 0
 
 
@@ -132,30 +134,31 @@ def show_plans(plans: list[LinkPlan], paths: Paths) -> None:
 
 
 def cmd_unlink(args: argparse.Namespace, paths: Paths) -> int:
-    state, profile = load_state(paths), load_profile(paths)
-    names = []
-    for name in dict.fromkeys(args.names):
-        if name in state.configs:
-            names.append(name)
-        else:
-            say(f"{name}: not linked by dot, so dot leaves it alone")
-    if not names:
-        return 0
-    say(paint("Unlink", BOLD))
-    for name in names:
-        records = state.configs[name]
-        say(f"  {name}")
-        for record in records:
-            back = ", and puts back what was there" if record.backup else ""
-            say(paint(f"    removes {paths.tilde(record.path)}{back}", DIM))
-    if not confirm("Go ahead?", args.yes):
-        say("Nothing changed.")
-        return 0
-    for name in names:
-        unlink_config(name, state, paths)
-        profile.configs = [c for c in profile.configs if c != name]
-        say(f"unlinked {name}")
-    save_profile(profile, paths)
+    with locked(paths):
+        state, profile = load_state(paths), load_profile(paths)
+        names = []
+        for name in dict.fromkeys(args.names):
+            if name in state.configs:
+                names.append(name)
+            else:
+                say(f"{name}: not linked by dot, so dot leaves it alone")
+        if not names:
+            return 0
+        say(paint("Unlink", BOLD))
+        for name in names:
+            records = state.configs[name]
+            say(f"  {name}")
+            for record in records:
+                back = ", and puts back what was there" if record.backup else ""
+                say(paint(f"    removes {paths.tilde(record.path)}{back}", DIM))
+        if not confirm("Go ahead?", args.yes):
+            say("Nothing changed.")
+            return 0
+        for name in names:
+            unlink_config(name, state, paths)
+            profile.configs = [c for c in profile.configs if c != name]
+            say(f"unlinked {name}")
+        save_profile(profile, paths)
     return 0
 
 
