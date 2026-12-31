@@ -5,11 +5,23 @@ import os
 import sys
 from pathlib import Path
 
-from dot.catalog import FILE_NAME, load_catalog
+from dot.catalog import FILE_NAME, Catalog, load_catalog
+from dot.configs import (
+    short_destinations,
+)
 from dot.errors import DotError
-from dot.output import plural, say
+from dot.output import BOLD, DIM, paint, plural, say, warn
 from dot.paths import Paths
-from dot.state import Profile, save_profile
+from dot.state import load_profile, save_profile
+
+
+def open_catalog(paths: Paths) -> Catalog:
+    """The dotfiles folder is $DOT_DIR, else the one dot init saved. It never depends on the current folder."""
+    if chosen := os.environ.get("DOT_DIR"):
+        return load_catalog(Path(os.path.abspath(os.path.expanduser(chosen))), paths)
+    if saved := load_profile(paths).dotfiles:
+        return load_catalog(paths.expand(saved), paths)
+    raise DotError("which folder has your dotfiles? Tell dot once, for example: dot init ~/dotfiles")
 
 
 def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
@@ -17,9 +29,32 @@ def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
     if not folder.is_dir():
         raise DotError(f"{paths.tilde(folder)} isn't a folder")
     catalog = load_catalog(folder, paths)
-    save_profile(Profile(paths.tilde(folder)), paths)
+    profile = load_profile(paths)
+    profile.dotfiles = paths.tilde(folder)
+    save_profile(profile, paths)
     found = f"{plural(len(catalog.configs), 'config')} and {plural(len(catalog.tools), 'tool')}"
-    say(f"dot now uses {paths.tilde(folder / FILE_NAME)}: {found}.")
+    say(f"dot now uses {paths.tilde(folder / FILE_NAME)}: {found}. See them with dot list.")
+    if os.environ.get("DOT_DIR"):
+        warn("DOT_DIR is set, and it's used instead of this folder")
+    return 0
+
+
+def cmd_list(args: argparse.Namespace, paths: Paths) -> int:
+    catalog = open_catalog(paths)
+    width = max(map(len, [*catalog.tools, *catalog.configs]))
+    sections = [
+        ("Configs", [(c.name, c.description, short_destinations(c, paths)) for c in catalog.configs.values()]),
+        ("Tools", [(t.name, t.description, t.method) for t in catalog.tools.values()]),
+    ]
+    for i, (title, rows) in enumerate(sections):
+        if i:
+            say()
+        say(paint(title, BOLD))
+        described = max((len(description) for _, description, _ in rows), default=0)
+        for name, description, detail in rows:
+            say(f"  {name:<{width}}  {description:<{described}}  {paint(detail, DIM)}")
+        if not rows:
+            say(paint("  none", DIM))
     return 0
 
 
@@ -34,6 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("init", cmd_init, f"choose the folder that has your dotfiles and {FILE_NAME}")
     p.add_argument("folder", metavar="FOLDER")
+    add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
     return parser
 
 

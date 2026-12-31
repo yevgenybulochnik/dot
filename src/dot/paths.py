@@ -9,6 +9,7 @@ from pathlib import Path
 class Paths:
     home: Path
     config: Path  # ~/.config, for every program
+    data: Path  # ~/.local/share, for every program
 
     @classmethod
     def from_env(cls) -> Paths:
@@ -21,11 +22,19 @@ class Paths:
         return cls(
             home=home,
             config=xdg("XDG_CONFIG_HOME", ".config"),
+            data=xdg("XDG_DATA_HOME", ".local/share"),
         )
 
     @property
     def profile(self) -> Path:
         return self.config / "dot" / "profile.toml"
+
+    def expand(self, text: str) -> Path:
+        """An absolute path from one written with ~, {config} or {data}."""
+        for start, folder in (("~", self.home), ("{config}", self.config), ("{data}", self.data)):
+            if text == start or text.startswith(start + "/"):
+                return Path(os.path.normpath(folder / text[len(start) :].lstrip("/")))
+        return Path(os.path.normpath(text))
 
     def tilde(self, path: Path | str) -> str:
         """The path as people write it, with ~ for the home folder."""

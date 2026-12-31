@@ -11,9 +11,32 @@ FILE_NAME = "dot.toml"
 
 
 @dataclass(frozen=True)
+class Tool:
+    name: str
+    method: str
+    description: str
+
+
+@dataclass(frozen=True)
+class LinkSpec:
+    """One line of a config's links."""
+
+    source: str  # a path in the dotfiles folder
+    destination: Path
+
+
+@dataclass(frozen=True)
+class Config:
+    name: str
+    description: str
+    links: tuple[LinkSpec, ...]
+
+
+@dataclass(frozen=True)
 class Catalog:
-    tools: dict[str, dict]
-    configs: dict[str, dict]
+    folder: Path  # the dotfiles folder
+    tools: dict[str, Tool]
+    configs: dict[str, Config]
 
 
 def load_catalog(folder: Path, paths: Paths) -> Catalog:
@@ -22,4 +45,15 @@ def load_catalog(folder: Path, paths: Paths) -> Catalog:
         data = tomllib.loads(file.read_text())
     except FileNotFoundError:
         raise DotError(f"{paths.tilde(folder)} has no {FILE_NAME}") from None
-    return Catalog(data.get("tool", {}), data.get("config", {}))
+    tools = {name: _tool(name, entry) for name, entry in data.get("tool", {}).items()}
+    configs = {name: _config(name, entry, paths) for name, entry in data.get("config", {}).items()}
+    return Catalog(folder, tools, configs)
+
+
+def _tool(name: str, entry: dict) -> Tool:
+    return Tool(name, entry.get("method", "github-release"), entry.get("description", ""))
+
+
+def _config(name: str, entry: dict, paths: Paths) -> Config:
+    links = tuple(LinkSpec(source, paths.expand(to)) for source, to in entry["links"].items())
+    return Config(name, entry.get("description", ""), links)
