@@ -1,4 +1,4 @@
-"""A small GitHub on localhost: releases/latest, the releases API and downloads. It's also PyPI."""
+"""A small GitHub on localhost: releases/latest, the releases API and downloads. It's also PyPI and go.dev."""
 
 import hashlib
 import io
@@ -38,6 +38,7 @@ class FakeGitHub:
         self.releases: dict[tuple[str, str], dict[str, bytes]] = {}  # (repo, tag) -> file name -> contents
         self.latest: dict[str, str] = {}
         self.pypi: dict[str, str] = {}  # package -> latest version
+        self.go: dict[str, bytes] = {}  # version -> its Linux build, newest first
         self.digests = True
         self.corrupt = False  # serve files that don't match their checksum
         self.moved = False  # redirect API requests, as GitHub does for a renamed repo
@@ -76,6 +77,11 @@ class FakeGitHub:
             return (
                 (200, {}, json.dumps({"info": {"version": self.pypi[parts[1]]}}).encode()) if found else (404, {}, b"")
             )
+        if parts[0] == "dl" and parts[1].startswith("?"):
+            newest = list(self.go.items())[: None if "include=all" in parts[1] else 1]
+            return 200, {}, json.dumps([self._go_release(*release) for release in newest]).encode()
+        if parts[0] == "dl":
+            return 200, {}, self.go[parts[1].removesuffix(".tgz")]
         if parts[0] == "api" and self.moved:
             return 301, {"Location": path.replace("/api/", "/moved/")}, b""
         if parts[0] in ("api", "moved"):
@@ -103,6 +109,12 @@ class FakeGitHub:
         if repo not in self.latest:
             return 404, {}, b""
         return 302, {"Location": f"{self.url}/{repo}/releases/tag/{self.latest[repo]}"}, b""
+
+    @staticmethod
+    def _go_release(version: str, data: bytes) -> dict:
+        file = {"os": "linux", "arch": "amd64", "kind": "archive", "filename": f"{version}.tgz", "size": len(data)}
+        source = {"os": "", "arch": "", "kind": "source", "filename": "src", "sha256": "", "size": 0}
+        return {"version": version, "files": [source, file | {"sha256": hashlib.sha256(data).hexdigest()}]}
 
     def asked(self, start: str) -> int:
         return sum(path.startswith(start) for path, _ in self.requests)

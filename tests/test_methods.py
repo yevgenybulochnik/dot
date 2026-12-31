@@ -1,9 +1,12 @@
-"""Tools that aren't GitHub releases: uv tools and git checkouts."""
+"""Tools that aren't GitHub releases: uv tools, git checkouts and Go."""
 
 import os
 import subprocess
 
 import pytest
+from fake_github import program, tar
+
+from dot import system
 
 UV = """#!/bin/sh
 # Stands in for uv: a file per tool in ~/uv-tools, holding its version.
@@ -186,3 +189,19 @@ def test_folder_dot_has_no_record_of_is_never_deleted(dot, home, repo, paths):
     assert "after moving ~/.local/share/dot/nvm aside" in dot("install", "nvm", "--yes")
     assert [p.read_text() for p in paths.backups.rglob("node")] == ["installed by nvm\n"]
     assert (folder / "file").read_text() == "two"
+
+
+# --- Go ---------------------------------------------------------------------------
+
+
+def test_go(dot, home, github):
+    for version in ("1.27.5", "1.26.12"):  # newest first, as on go.dev
+        github.go[f"go{version}"] = tar({"go/bin/go": program(f"go version go{version}"), "go/bin/gofmt": program("")})
+    dot.toml(
+        '[tool.go]\nmethod = "download"\nsource = "go"\nbin = ["bin/go", "bin/gofmt"]\nversion_cmd = "go version"\n'
+    )
+    dot("install", "go", "--yes")
+    assert "1.27.5     1.27.5  ✓ latest" in row(dot, "go")
+    dot("install", "go@1.26.12", "--yes")
+    assert system.try_run([home / ".local/bin/go", "version"], 5)[1] == "go version go1.26.12\n"
+    assert "there's no Go 1.0" in dot("install", "go@1.0", "--yes", code=1)
