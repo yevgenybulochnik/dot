@@ -80,13 +80,15 @@ class Release(Method):
             use_version(tool.name, step.version, paths)
         return step.version
 
+    def files_of(self, tool: Tool, paths: Paths) -> Path:
+        return folder_of(tool.name, paths) / "current"
+
     def command_links(self, tool: Tool, paths: Paths) -> list[Link]:
-        current = folder_of(tool.name, paths) / "current"
+        current = self.files_of(tool, paths)
         return [Link(paths.bin / name, current / file) for name, file in tool.bins.items()]
 
     def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
-        """Commands, man pages and completions of the version in use."""
-        return self.command_links(tool, paths) + _extra_links(tool, paths)
+        return super().all_links(tool, paths) + _extra_links(tool, paths)
 
     def problem_running(self, tool: Tool, paths: Paths) -> str | None:
         """Run the new program once, so a missing library shows up now and not later."""

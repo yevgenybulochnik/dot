@@ -66,6 +66,11 @@ class Paths:
     def versions_cache(self) -> Path:
         return self.cache / "versions.json"
 
+    @property
+    def skills(self) -> tuple[Path, ...]:
+        """Where agents look for skills: Claude Code in the first, opencode and pi in the second."""
+        return self.home / ".claude/skills", self.home / ".agents/skills"
+
     def expand(self, text: str) -> Path:
         """An absolute path from one written with ~, {config} or {data}."""
         for start, folder in (("~", self.home), ("{config}", self.config), ("{data}", self.data)):

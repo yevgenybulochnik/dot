@@ -10,8 +10,11 @@ from dot import system
 from dot.catalog import Tool
 from dot.errors import DotError
 from dot.links import Link
+from dot.output import warn
 from dot.paths import Paths
 from dot.state import ToolRecord
+
+SKILL = "SKILL.md"  # what makes a folder a skill
 
 
 @dataclass(frozen=True)
@@ -97,11 +100,25 @@ class Method:
     def record(self, tool: Tool, version: str) -> ToolRecord:
         return ToolRecord(tool.method, version)
 
+    def files_of(self, tool: Tool, paths: Paths) -> Path:
+        """The folder with the version in use."""
+        return folder_of(tool.name, paths)
+
     def command_links(self, tool: Tool, paths: Paths) -> list[Link]:
         return []
 
+    def skill_links(self, tool: Tool, paths: Paths) -> list[Link]:
+        """A link for each skill in each agent's folder, whether this version has that skill or not."""
+        files = self.files_of(tool, paths)
+        return [Link(folder / name, files / path) for name, path in tool.skills.items() for folder in paths.skills]
+
     def all_links(self, tool: Tool, paths: Paths) -> list[Link]:
-        return []
+        """Every link for the version in use."""
+        for name, path in tool.skills.items():
+            if not (self.files_of(tool, paths) / path / SKILL).is_file():
+                warn(f"{tool.name} has no skill {name}: there's no {SKILL} in {path}")
+        skills = [link for link in self.skill_links(tool, paths) if (link.target / SKILL).is_file()]
+        return self.command_links(tool, paths) + skills
 
     def problem_running(self, tool: Tool, paths: Paths) -> str | None:
         return None

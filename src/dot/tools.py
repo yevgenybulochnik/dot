@@ -189,8 +189,8 @@ def _make_plans(plans: list[ToolPlan], fill: Callable[[ToolPlan], None], state: 
     for plan in plans:
         if not plan.changes:
             continue
-        me, record = f"tool {plan.tool.name}", state.tools.get(plan.tool.name)
-        for link in METHODS[plan.tool.method].command_links(plan.tool, paths):
+        me, record, method = f"tool {plan.tool.name}", state.tools.get(plan.tool.name), METHODS[plan.tool.method]
+        for link in method.command_links(plan.tool, paths) + method.skill_links(plan.tool, paths):
             if (owner := owners.setdefault(link.path, me)) != me:
                 plan.action, plan.note = "error", f"{paths.tilde(link.path)} is already linked by {owner}"
                 break
@@ -313,7 +313,7 @@ def carry_out(plan: ToolPlan, state: State, backups: Path, paths: Paths) -> None
     for link in method.all_links(tool, paths):
         if owners.get(link.path, me) == me:
             links.append(link)
-        else:  # only man pages and completions get here: plan_installs checked the commands
+        else:  # only man pages and completions get here: plan_installs checked the rest
             warn(f"left {paths.tilde(link.path)} alone: it belongs to {owners[link.path]}")
     try:
         apply_links(links, record.links, backups, paths)

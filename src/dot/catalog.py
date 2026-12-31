@@ -22,6 +22,7 @@ TOOL_FIELDS = {
     "bin": (list, dict),
     "man": list,
     "completions": dict,
+    "skills": (list, dict),
     "version_cmd": str,
     "version_regex": str,
     "pin": str,
@@ -64,6 +65,7 @@ class Tool:
     pin: str | None  # stay on this version
     man: tuple[str, ...]  # patterns for the man pages in the release
     completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
+    skills: dict[str, str]  # agent skills: each one's name, and its folder in the release or checkout
     source: str  # download: the site dot gets it from
     package: str  # uv-tool: its name on PyPI
     url: str  # git: the repository to clone, following its main branch; or repo, for its release tags
@@ -229,6 +231,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         pin=entry.get("pin"),
         man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
         completions=entry.get("completions", {}),
+        skills=_skills(where, entry.get("skills", [])),
         source=entry.get("source", ""),
         package=entry.get("package", name),
         url=entry.get("url", ""),
@@ -246,6 +249,15 @@ def _bins(where: str, value: list | dict) -> dict[str, str]:
         if not command or "/" in command or not isinstance(path, str):
             raise DotError(f"{where}: bin must be paths in the release, or a table of command = path")
         _inside(where, "bin", path)
+    return value
+
+
+def _skills(where: str, value: list | dict) -> dict[str, str]:
+    if isinstance(value, list):
+        value = {PurePosixPath(path).name: path for path in value}
+    for path in value.values():
+        if path != ".":  # the whole repository is the skill
+            _inside(where, "skills", path)
     return value
 
 
