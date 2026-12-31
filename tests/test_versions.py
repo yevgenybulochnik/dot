@@ -1,4 +1,4 @@
-"""Changing versions over time: upgrades."""
+"""Changing versions over time: upgrade and rollback."""
 
 import pytest
 from fake_github import DEMO, demo, row, run
@@ -22,6 +22,7 @@ def test_upgrade_leaves_pinned_and_unordered_versions(ready, home, github):
     ready("install", "demo", "--yes")
     assert "pinned to 1.0 in dot.toml" in ready("upgrade", "demo")
     assert "change the pin" in ready("install", "demo@1.1", "--yes", code=1)
+    assert "change the pin" in ready("rollback", "demo", "--yes", code=1)
     ready.toml(DEMO)
     github.release("me/demo", "nightly", demo("nightly"))
     ready("install", "demo@nightly", "--yes")
@@ -39,10 +40,34 @@ def test_upgrade_needs_a_fresh_check(ready, home, github):
     assert run(home) == "demo 1.1"
 
 
+def test_rollback_uses_the_version_on_disk(ready, home, github):
+    ready("install", "demo", "--yes")
+    assert "dot has only had 1.1" in ready("rollback", "demo", "--yes", code=1)
+    github.release("me/demo", "v1.2", demo("1.2"))
+    ready("upgrade", "demo", "--yes")
+    downloads = github.asked("/storage")
+
+    out = ready("rollback", "demo", "--yes")
+    assert "demo 1.2 -> 1.1  on disk already" in out
+    assert run(home) == "demo 1.1"
+
+    ready("rollback", "demo", "--yes")  # and forward again
+    assert run(home) == "demo 1.2" and "✓ latest" in row(ready, "demo")
+    assert github.asked("/storage") == downloads
+
+
+def test_rollback_downloads_a_version_that_is_gone(ready, home, github, paths):
+    ready("install", "demo@1.0", "--yes")
+    ready("install", "demo@1.1", "--yes")
+    (paths.tools / "demo/1.0/demo").unlink()
+    assert "demo-1.0-linux-amd64.tar.gz" in ready("rollback", "demo", "--yes")
+    assert run(home) == "demo 1.0"
+
+
 SYNC = DEMO + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["demo"]\n'
 
 
-@pytest.mark.parametrize("command", ["upgrade", "install", "uninstall"])
+@pytest.mark.parametrize("command", ["upgrade", "rollback", "install", "uninstall"])
 def test_a_config_is_not_a_tool(ready, command):
     ready.toml(SYNC)
     ready(command, "zsh", code=0 if command == "uninstall" else 1)

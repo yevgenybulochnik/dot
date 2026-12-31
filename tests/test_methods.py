@@ -226,16 +226,17 @@ def test_go(dot, home, github):
     assert "there's no Go 1.0" in dot("install", "go@1.0", "--yes", code=1)
 
 
-# --- upgrades ---------------------------------------------------------------------
+# --- going forward and back -------------------------------------------------------
 
 
-def test_uv_upgrade(uv, home, github):
+def test_uv_upgrade_and_rollback(uv, home, github):
     uv("install", "lint@1.4", "--yes")
     assert "lint 1.4 -> 1.5  uv tool install lint@latest" in uv("upgrade", "--all", "--yes")
-    assert "1.5        1.5     ✓ latest" in row(uv, "lint")
+    assert "lint 1.5 -> 1.4  uv tool install lint==1.4" in uv("rollback", "lint", "--yes")
+    assert "1.4        1.5     ↑ upgrade" in row(uv, "lint")
 
 
-def test_git_upgrade(dot, home, repo, github):
+def test_git_upgrade_and_rollback(dot, home, repo, github):
     dot.toml(NVM + f'[tool.plug]\nmethod = "git"\nurl = "{github.url}/me/nvm.git"\n')
     dot("install", "--all", "--yes")
     folder = home / ".local/share/dot"
@@ -244,6 +245,9 @@ def test_git_upgrade(dot, home, repo, github):
     out = dot("upgrade", "--all", "--yes")
     assert "nvm 1.1 -> 1.2" in out and "git pull in ~/.local/share/dot/plug" in out
     assert (folder / "nvm/file").read_text() == (folder / "plug/file").read_text() == "three"
+    dot("rollback", "nvm", "--yes")
+    assert (folder / "nvm/file").read_text() == "two"
+    assert "has no versions to go back to" in dot("rollback", "plug", "--yes", code=1)
     (folder / "plug/file").write_text("changed by hand")
     repo.commit("four")
     assert "Not upgraded: plug" in dot("upgrade", "plug", "--yes", code=1)
@@ -255,3 +259,4 @@ def test_uv_and_system_tools_dot_did_not_install(uv):
     subprocess.run(["uv", "tool", "install", "--quiet", "lint==1.2"], check=True)
     out = uv("upgrade", "lint", "sh")
     assert "installed with uv: dot install lint to manage it here" in out and "not installed by dot" in out
+    assert "dot didn't install it" in uv("rollback", "sh", code=1)
