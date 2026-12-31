@@ -61,6 +61,7 @@ class Tool:
     os: dict[str, str]  # what the project calls linux and macos in its file names
     arch: dict[str, str]  # and x86_64 and arm64
     tag_prefix: str
+    pin: str | None  # stay on this version
     man: tuple[str, ...]  # patterns for the man pages in the release
     completions: dict[str, str | dict]  # shell -> a path in the release, or {"cmd": a command that prints them}
 
@@ -213,6 +214,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         os=entry.get("os", {}),
         arch=entry.get("arch", {}),
         tag_prefix=entry.get("tag_prefix", ""),
+        pin=entry.get("pin"),
         man=tuple(_inside(where, "man", pattern) for pattern in entry.get("man", [])),
         completions=entry.get("completions", {}),
     )

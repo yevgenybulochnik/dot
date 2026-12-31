@@ -140,6 +140,8 @@ def tool_rows(tools: list[Tool], state: State, paths: Paths, args: argparse.Name
         now, newest = installed[tool.name], latest.get(tool.name)
         status = tool_status(tool, now, newest)
         notes = [now.note]
+        if status == "! changed":
+            notes.append(f"{FILE_NAME} pins {tool.pin}: dot install {tool.name} switches to it")
         if newest and newest.error:
             notes.append(f"check failed: {newest.error}")
         shown = (newest.version or "?") if newest else "-"
@@ -207,7 +209,9 @@ def cmd_install(args: argparse.Namespace, paths: Paths) -> int:
         check_tools(requested, catalog)
         names = list(requested) if args.no_deps else catalog.with_requires(requested)
         installed = detect_all([catalog.tools[name] for name in names], state, paths)
-        unknown = [n for n in names if installed[n].source != "dot" and not requested.get(n)]
+        unknown = [
+            n for n in names if installed[n].source != "dot" and not requested.get(n) and not catalog.tools[n].pin
+        ]
         latest = latest_versions([catalog.tools[name] for name in unknown], paths)
         plans = plan_installs(requested, names, catalog, installed, latest, state, paths)
         show_installs(plans, paths)

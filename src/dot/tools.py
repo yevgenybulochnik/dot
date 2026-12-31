@@ -78,6 +78,10 @@ def tool_status(tool: Tool, installed: Installed, latest: Latest | None) -> str:
         return installed.source
     if installed.source == "missing":
         return "✗ missing"
+    if tool.pin and tool.pin != installed.version:
+        return "! changed"
+    if tool.pin:
+        return "pinned"
     if not latest or not latest.version or not installed.version:
         return "? unknown"
     return {"same": "✓ latest", "upgrade": "↑ upgrade", "differs": "≠ differs"}[
@@ -147,8 +151,8 @@ def _plan(plan: ToolPlan, version: str | None, installed: Installed, latest: Lat
             plan.action, plan.note = "skip", f"not installed, and dot can't install {tool.method} tools yet"
         return
     record = state.tools.get(tool.name)
-    target = version_of(tool, version) if version else None
-    if record and not version:
+    target = version_of(tool, version) if version else tool.pin
+    if record and not version and target in (None, record.version):
         plan.version, plan.note = record.version, f"{record.version} is already installed"
         return
     tag = None
