@@ -72,6 +72,16 @@ def test_adopting_a_tool_adds_the_extra_packages_it_lacks(uv, home):
     assert "1.2 " in row(uv, "lint") and "plug" in (home / "uv-with/lint").read_text()
 
 
+def test_the_plan_says_which_extra_packages_go_away(uv, home):
+    subprocess.run([home / "fake/uv", "tool", "install", "--quiet", "--with", "more", "lint==1.2"], check=True)
+    assert "removes" not in uv("install", "lint")
+    assert "uv tool install lint@latest (removes more)" in uv("upgrade", "lint", "--yes")
+    uv.toml(WITH)
+    assert "removes" not in uv("install", "lint", "--yes")
+    uv.toml(WITH.replace('"plug", ', "").replace("0.2", "0.3"))
+    assert "'Other_One>=0.3,<1' lint==1.5 (removes plug)" in uv("install", "lint", "--yes")
+
+
 def test_a_uv_that_can_not_list_extra_packages(uv, home):
     fake = home / "fake/uv"
     fake.write_text(fake.read_text().replace("list)", 'list) [ "$3" = --show-with ] && exit 2', 1))
