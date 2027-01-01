@@ -44,6 +44,7 @@ class Installed:
     version: str | None = None
     note: str = ""
     skills_changed: bool = False  # its skills aren't linked as in dot.toml
+    packages_changed: bool = False  # it doesn't have the extra packages in dot.toml
 
 
 class Method:
@@ -85,6 +86,10 @@ class Method:
     def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
         """The version of dot's own copy as it is now, or None if it's damaged or gone."""
         raise NotImplementedError
+
+    def packages_changed(self, tool: Tool) -> bool:
+        """Whether its extra packages aren't the ones in dot.toml."""
+        return False
 
     def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
         """Check that this version can be installed. latest is its tag when it's simply the latest one."""

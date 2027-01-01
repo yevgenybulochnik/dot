@@ -58,9 +58,12 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
         notes.append(f"{paths.tilde(paths.bin)} is not on PATH")
     elif links and Path(exe) != links[0].path:
         notes.append(f"{paths.tilde(exe)} comes before it on PATH")
-    if changed := _skills_changed(tool, record, paths):
+    skills_changed, packages_changed = _skills_changed(tool, record, paths), method.packages_changed(tool)
+    if skills_changed:
         notes.append(f"its skills aren't linked as in {FILE_NAME}: dot install {tool.name} changes that")
-    return Installed("dot", version, "; ".join(notes), changed)
+    if packages_changed:
+        notes.append(f"its extra packages aren't as in {FILE_NAME}: dot install {tool.name} changes that")
+    return Installed("dot", version, "; ".join(notes), skills_changed, packages_changed)
 
 
 def _skills_changed(tool: Tool, record: ToolRecord, paths: Paths) -> bool:
@@ -241,7 +244,9 @@ def _plan_install(
     target = method.version_of(tool, version) if version else tool.pin
     if version and tool.pin and target != tool.pin:
         raise DotError(f"dot.toml pins it to {tool.pin}: change the pin to install another version")
-    if now and not version and target in (None, now):
+    if now and not version and target in (None, now) and installed.packages_changed:
+        target = now  # the same version again, with the packages in dot.toml
+    elif now and not version and target in (None, now):
         plan.version = now
         if not record:
             plan.action, plan.note = "adopt", f"uv already has {now}, and dot will manage it from now on"

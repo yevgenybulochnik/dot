@@ -164,7 +164,8 @@ def show_plans(plans: Plans, paths: Paths, command: list[str] | None = None) -> 
         if command and plan.action == "skip" and package_of(plan.tool):
             continue
         if plan.installs:
-            name += f" {plan.old_version} -> {plan.version}" if plan.old_version else f" {plan.version}"
+            switches = plan.old_version and plan.old_version != plan.version
+            name += f" {plan.old_version} -> {plan.version}" if switches else f" {plan.version}"
         # A tool that's here some other way only gets a line if it was asked for.
         if plan.note or plan.asked:
             lines.append((plan.action, name, plan.note or "already here, not from dot"))

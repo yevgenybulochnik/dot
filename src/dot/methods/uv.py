@@ -4,9 +4,11 @@ import re
 import shlex
 import shutil
 import threading
+from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
 
+from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
@@ -18,10 +20,13 @@ from dot.paths import Paths
 from dot.state import ToolRecord
 from dot.system import run, try_run
 
+type Packages = dict[str, str]  # extra packages: name -> the versions it can have, if that's limited
+
 
 class UvTool(Method):
     def __init__(self):
-        self._list: dict[str, str] | None = None  # kept, as every uv tool asks for it
+        # Each tool's version and extra packages. It's kept, as every uv tool asks for it.
+        self._list: dict[str, tuple[str, Packages | None]] | None = None
         self._lock = threading.Lock()
 
     def refresh(self) -> None:
@@ -46,17 +51,25 @@ class UvTool(Method):
         return f"https://pypi.org/project/{_name(tool.package)}/#history"
 
     def find(self, tool: Tool, paths: Paths) -> Installed:
-        if version := self._versions().get(_name(tool.package)):
-            return Installed("uv", version, f"installed with uv: dot install {tool.name} to manage it here")
-        return super().find(tool, paths)
+        version, packages = self._tool(tool)
+        if not version:
+            return super().find(tool, paths)
+        # Any others it has were put there by hand, so they can stay until dot has a reason to install it again.
+        lacks_some = packages is not None and not _packages(tool.with_packages).items() <= packages.items()
+        note = f"installed with uv: dot install {tool.name} to manage it here"
+        return Installed("uv", version, note, packages_changed=lacks_some)
 
     def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
-        return self._versions().get(_name(tool.package))
+        return self._tool(tool)[0]
+
+    def packages_changed(self, tool: Tool) -> bool:
+        packages = self._tool(tool)[1]
+        return packages is not None and packages != _packages(tool.with_packages)
 
     def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
         if not shutil.which("uv"):
             raise DotError("uv isn't on PATH, and dot needs it to install Python tools")
-        if _name(tool.package) not in self._versions():
+        if not self._tool(tool)[0]:
             folder = Path(run(["uv", "tool", "dir", "--bin"], timeout=30).strip())
             for command in tool.bins:
                 if (folder / command).exists():
@@ -69,7 +82,7 @@ class UvTool(Method):
             run(_command(tool, step.version, step.exact, "--quiet"), timeout=900)
         finally:
             self.refresh()
-        if version := self._versions().get(_name(tool.package)):
+        if version := self._tool(tool)[0]:
             return version  # not always the newest on PyPI, which can need another Python
         raise DotError(f"uv tool list doesn't have {tool.package} after installing it")
 
@@ -81,23 +94,46 @@ class UvTool(Method):
 
     def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
         self.refresh()
-        if record.package in self._versions():
+        if record.package in self._tools():
             try:
                 run(["uv", "tool", "uninstall", record.package], timeout=60)
             finally:
                 self.refresh()
 
-    def _versions(self) -> dict[str, str]:
+    def _tool(self, tool: Tool) -> tuple[str | None, Packages | None]:
+        """Its version and extra packages, as far as uv can tell."""
+        return self._tools().get(_name(tool.package), (None, None))
+
+    def _tools(self) -> dict[str, tuple[str, Packages | None]]:
         with self._lock:
             if self._list is None:
-                _, out, _ = try_run(["uv", "tool", "list"], timeout=60)
-                self._list = {m[1]: m[2] for m in re.finditer(r"^([\w.-]+) v(\S+)", out, re.MULTILINE)}
+                can_tell, out, _ = try_run(["uv", "tool", "list", "--show-with"], timeout=60)
+                if not can_tell:  # an older uv doesn't have that option
+                    _, out, _ = try_run(["uv", "tool", "list"], timeout=60)
+                self._list = {}
+                for m in re.finditer(r"^([\w.-]+) v(\S+)(?: \[with: (.*)\])?", out, re.MULTILINE):
+                    # Between packages there's a comma, and between two limits on a version too: a>=1, <2, b
+                    extra = re.split(r", (?=\w)", m[3]) if m[3] else []
+                    self._list[m[1]] = m[2], _packages(extra) if can_tell else None
             return self._list
 
 
 def _name(package: str) -> str:
     """The package's name as uv and PyPI write it, without extras."""
     return canonicalize_name(package.partition("[")[0])
+
+
+def _packages(texts: Iterable[str]) -> Packages:
+    """Written the same way, to compare dot.toml with uv's list. That list leaves out a package's own extras."""
+    packages = {}
+    for text in texts:
+        try:
+            package = Requirement(text)
+            packages[canonicalize_name(package.name)] = str(package.specifier)
+        except InvalidRequirement:  # added by hand from somewhere else than PyPI: "NAME URL"
+            name, _, where = text.partition(" ")
+            packages[canonicalize_name(name)] = where
+    return packages
 
 
 def _command(tool: Tool, version: str, exact: bool, *options: str) -> list[str]:
