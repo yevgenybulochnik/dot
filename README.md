@@ -21,7 +21,9 @@ dot unlink nvim
 dot uninstall nvim
 ```
 
-[example/dot.toml](example/dot.toml) shows the file format, and [example/bootstrap.sh](example/bootstrap.sh) sets up a new machine.
+**No `dot.toml` yet?** `dot init` offers to create one. It has an example of each kind of config, tool and agent skill, and a list of every setting. The examples are commented out, so nothing is managed until you remove the `#` from the ones you want.
+
+[example/dot.toml](example/dot.toml) is a filled-in one, and [example/bootstrap.sh](example/bootstrap.sh) sets up a new machine.
 
 - **Mistakes in `dot.toml`** are listed all together, and nothing is changed until they're fixed. `dot status` is a quick way to check the file.
 - **Nothing is lost:** a file that's in the way is moved to `~/.local/state/dot/backups`, and `dot unlink` or `dot uninstall` puts it back.
