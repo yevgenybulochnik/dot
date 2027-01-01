@@ -8,6 +8,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from packaging.requirements import InvalidRequirement, Requirement
+
 from dot.errors import DotError
 from dot.paths import Paths
 
@@ -35,6 +37,7 @@ TOOL_FIELDS = {
     "tag_prefix": str,
     "source": str,
     "package": str,
+    "with": list,
     "url": str,
     "setup": str,
     "elsewhere": list,
@@ -70,6 +73,7 @@ class Tool:
     skills: dict[str, str | dict]  # agent skills: name -> its folder in the files, or {"cmd": a command that prints it}
     source: str  # download: the site dot gets it from
     package: str  # uv-tool: its name on PyPI
+    with_packages: tuple[str, ...]  # uv-tool: others to install next to it
     url: str  # git: the repository to clone, following its main branch; or repo, for its release tags
     setup: str  # git: a bash command run in the checkout after cloning it
     apt: str  # system: the package's name
@@ -232,6 +236,11 @@ def _tool_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
     for key in ("man", "completions"):
         if entry.get(key) and method not in RELEASES:
             yield f"{where} can't have {key}: only releases can"
+    if entry.get("with") and method != "uv-tool":
+        yield f"{where} can't have with: only uv-tool can"
+    for package in entry.get("with", []):
+        if not _is_package(package):
+            yield f'{where}: with needs packages on PyPI, like "NAME" or "NAME>=1.0", not "{package}"'
     for pattern in entry.get("man", []):
         if not _is_inside(pattern):
             yield _not_inside(where, "man", pattern)
@@ -253,6 +262,14 @@ def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
             yield f"{where}: bin must be paths in the release, or a table of command = path"
         elif not _is_inside(path):
             yield _not_inside(where, "bin", path)
+
+
+def _is_package(text: str) -> bool:
+    try:
+        package = Requirement(text)
+    except InvalidRequirement:
+        return False
+    return not package.url and not package.marker
 
 
 def _skill_mistakes(where: str, method: str, skills: dict) -> Iterator[str]:
@@ -400,6 +417,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         skills=_skills(entry),
         source=entry.get("source", ""),
         package=entry.get("package", name),
+        with_packages=tuple(entry.get("with", [])),
         url=entry.get("url", ""),
         setup=entry.get("setup", ""),
         apt=entry.get("apt", ""),

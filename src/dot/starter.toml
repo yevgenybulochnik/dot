@@ -70,11 +70,19 @@
 # completions = { zsh = "complete/_rg", bash = "complete/rg.bash" }
 
 
-# ---- A Python tool
+# ---- Python tools
 
 # [tool.ruff]
 # description = "Python linter and formatter"
 # method = "uv-tool"
+
+# One that needs another package for some of what it does. Here it's to save tables as github:
+
+# [tool.visidata]
+# description = "spreadsheet in the terminal"
+# method = "uv-tool"
+# bin = ["vd"]
+# with = ["tabulate"]
 
 
 # ---- Go
@@ -158,6 +166,7 @@
 #   tag_prefix       what comes before the version in its tags, if not v
 # download:          source = "go"
 # uv-tool:           package = its name on PyPI, if it's different
+#   with             other packages to install next to it, for features that need them
 # git:               url to follow its main branch, or repo to stay on its release tags
 #   setup            a bash command to run in the new checkout
 #   elsewhere        folders where a checkout of your own counts as installed

@@ -1,6 +1,7 @@
 """Python tools: uv keeps them and puts their commands on PATH, and dot tells it what to do."""
 
 import re
+import shlex
 import shutil
 import threading
 from contextlib import suppress
@@ -61,11 +62,11 @@ class UvTool(Method):
                 if (folder / command).exists():
                     where = paths.tilde(folder / command)
                     raise DotError(f"{where} is there already and uv won't replace it: move it away first")
-        return Step(version, f"uv tool install {_spec(tool, version, exact=not latest)}", exact=not latest)
+        return Step(version, shlex.join(_command(tool, version, exact=not latest)), exact=not latest)
 
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
         try:
-            run(["uv", "tool", "install", "--quiet", _spec(tool, step.version, step.exact)], timeout=900)
+            run(_command(tool, step.version, step.exact, "--quiet"), timeout=900)
         finally:
             self.refresh()
         if version := self._versions().get(_name(tool.package)):
@@ -99,6 +100,9 @@ def _name(package: str) -> str:
     return canonicalize_name(package.partition("[")[0])
 
 
-def _spec(tool: Tool, version: str, exact: bool) -> str:
-    """What to ask uv for. @latest also lifts the exact version uv remembers from an earlier TOOL@VERSION."""
-    return f"{tool.package}=={version}" if exact else f"{tool.package}@latest"
+def _command(tool: Tool, version: str, exact: bool, *options: str) -> list[str]:
+    """What to run. uv drops the extra packages it isn't told about again, so they're in it every time."""
+    extra = [word for package in tool.with_packages for word in ("--with", package)]
+    # @latest also lifts the exact version uv remembers from an earlier TOOL@VERSION.
+    spec = f"{tool.package}=={version}" if exact else f"{tool.package}@latest"
+    return ["uv", "tool", "install", *options, *extra, spec]

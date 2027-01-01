@@ -25,6 +25,7 @@
 #   tag_prefix       what comes before the version in its tags, if not v
 # download:          source = "go"
 # uv-tool:           package = its name on PyPI, if it's different
+#   with             other packages to install next to it, for features that need them
 # git:               url to follow its main branch, or repo to stay on its release tags
 #   setup            a bash command to run in the new checkout
 #   elsewhere        folders where a checkout of your own counts as installed
