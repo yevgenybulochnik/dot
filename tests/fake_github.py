@@ -195,20 +195,31 @@ NVM = '[tool.nvm]\nmethod = "git"\nrepo = "me/nvm"\nsetup = \'echo "$PWD" > set-
 
 
 UV = """#!/bin/sh
-# Stands in for uv: a file per tool in ~/uv-tools, holding its version.
-tools=$HOME/uv-tools bin=$HOME/.local/bin
-mkdir -p "$tools" "$bin"
+# Stands in for uv: a file per tool in ~/uv-tools, holding its version, and in ~/uv-with for its extra packages.
+tools=$HOME/uv-tools with=$HOME/uv-with bin=$HOME/.local/bin
+mkdir -p "$tools" "$with" "$bin"
 echo "$*" >> "$HOME/uv-log"
 case "$2" in
-list) for f in "$tools"/*; do [ -f "$f" ] && echo "$(basename "$f") v$(cat "$f")" && echo "- command"; done ;;
+list)
+    for f in "$tools"/*; do
+        [ -f "$f" ] || continue
+        name=$(basename "$f") more=
+        [ "$3" = --show-with ] && [ -s "$with/$name" ] && more=" [with: $(cat "$with/$name")]"
+        echo "$name v$(cat "$f")$more" && echo "- command"
+    done ;;
 dir) echo "$bin" ;;
 install)
-    case "$4" in
-    *==*) name=${4%%==*} version=${4#*==} ;;
-    *@latest) name=${4%@latest} version=1.5 ;;
+    packages= last=
+    for arg; do
+        [ "$last" = --with ] && packages="$packages${packages:+, }$(echo "$arg" | sed 's/,/, /g')"
+        last=$arg
+    done
+    case "$last" in
+    *==*) name=${last%%==*} version=${last#*==} ;;
+    *@latest) name=${last%@latest} version=1.5 ;;
     esac
     [ "$version" = 99 ] && echo "error: there is no version of $name==99" >&2 && exit 1
-    echo "$version" > "$tools/$name"
+    echo "$version" > "$tools/$name" && echo "$packages" | grep . > "$with/$name"
     printf '#!/bin/sh\\necho %s %s\\n' "$name" "$version" > "$bin/$name" && chmod +x "$bin/$name" ;;
 uninstall) rm "$tools/$3" "$bin/$3" ;;
 esac

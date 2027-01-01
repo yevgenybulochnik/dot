@@ -23,6 +23,22 @@ def test_uv_tool(uv, home, github):
     assert "✗ missing" in row(uv, "lint") and not (home / ".local/bin/lint").exists()
 
 
+WITH = '[tool.lint]\nmethod = "uv-tool"\nwith = ["plug", "Other_One>=0.2,<1"]\n'
+
+
+def test_uv_tool_keeps_its_extra_packages(uv, home):
+    uv.toml(WITH)
+    command = "uv tool install --with plug --with 'Other_One>=0.2,<1' lint"
+    assert f"{command}==1.4" in uv("install", "lint@1.4", "--yes")
+    uv("unhold", "lint")
+    assert f"{command}@latest" in uv("upgrade", "lint", "--yes")
+    assert f"{command}==1.4" in uv("rollback", "lint", "--yes")
+    log = (home / "uv-log").read_text()
+    for version in ("@latest", "==1.4"):
+        assert f"tool install --quiet --with plug --with Other_One>=0.2,<1 lint{version}\n" in log
+    assert (home / "uv-with/lint").read_text() == "plug, Other_One>=0.2, <1\n"
+
+
 def test_uv_errors_are_shown_and_change_nothing(uv, home, github):
     uv("install", "lint@1.4", "--yes")
     assert "there is no version of lint==99" in uv("install", "lint@99", "--yes", code=1)

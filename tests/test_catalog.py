@@ -82,6 +82,12 @@ def test_needed_tools_come_after_what_they_require(load):
             "tool a can't have completions: only releases can",
         ),
         ('[tool.a]\nmethod = "git"\nurl = "a"\nman = ["a.1"]\n', "tool a can't have man: only releases can"),
+        ('[tool.a]\nmethod = "git"\nurl = "a"\nwith = ["b"]\n', "tool a can't have with: only uv-tool can"),
+        (
+            '[tool.a]\nmethod = "uv-tool"\nwith = ["b c"]\n',
+            'with needs packages on PyPI, like "NAME" or "NAME>=1.0", not "b c"',
+        ),
+        ('[tool.a]\nmethod = "uv-tool"\nwith = ["b @ https://example.com/b.zip"]\n', "with needs packages on PyPI"),
         ('[tool.a]\nmethod = "system"\nversion_regex = "x"\n', "around the version"),
         ('[tool.a]\nmethod = "system"\nversion_cmd = "a \'"\n', "can't read the command"),
         ('[tool."../a"]\nmethod = "system"\n', "can only have letters"),
