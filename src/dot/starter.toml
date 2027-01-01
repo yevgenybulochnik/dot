@@ -1,0 +1,170 @@
+# What dot manages on your machines. Everything below is an example, and does nothing yet.
+#
+# To use one, remove the "# " in front of its lines and change it to fit. Then:
+#   dot status          checks this file, and shows what's linked and installed
+#   dot link NAME       links a config
+#   dot install NAME    installs a tool
+#
+# Every setting is listed after the examples. Delete what you don't need.
+
+
+# ---- A file, and the program it's for
+# The file is next to this one. The program comes from apt or brew, which dot runs only with --system.
+
+# [config.git]
+# description = "Git settings"
+# links = { ".gitconfig" = "~/.gitconfig" }
+# requires = ["git"]
+
+# [tool.git]
+# description = "Git"
+# method = "system"
+# apt = "git"
+# brew = "git"
+
+
+# ---- A folder
+# This links the whole folder. "nvim/*" links each item in it on its own instead, next to
+# whatever else is there.
+
+# [config.nvim]
+# description = "Neovim settings"
+# links = { "nvim" = "{config}/nvim" }
+# requires = ["nvim"]
+
+# [tool.nvim]
+# description = "Neovim"
+# repo = "neovim/neovim"
+# asset = "nvim-{os}-{arch}.tar.gz"
+# os = { macos = "macos" }
+# bin = ["bin/nvim"]
+# man = ["share/man/man1/*.1"]
+
+
+# ---- Your own scripts
+# Make each one executable: chmod +x bin/NAME
+
+# [config.scripts]
+# description = "My own scripts"
+# links = { "bin/*" = "~/.local/bin" }
+
+
+# ---- Tools from GitHub releases
+# asset is the file to download: * matches anything, like the version. {os} and {arch} are linux
+# or darwin, and x86_64 or arm64. Where a project uses other words, say which.
+
+# [tool.fzf]
+# description = "fuzzy finder"
+# repo = "junegunn/fzf"
+# asset = "fzf-*-{os}_{arch}.tar.gz"
+# arch = { x86_64 = "amd64" }
+
+# [tool.ripgrep]
+# description = "fast grep (rg)"
+# repo = "BurntSushi/ripgrep"
+# asset = "ripgrep-*-{arch}-{os}.tar.gz"
+# os = { linux = "unknown-linux-musl", macos = "apple-darwin" }
+# arch = { arm64 = "aarch64" }
+# bin = ["rg"]
+# man = ["doc/rg.1"]
+# completions = { zsh = "complete/_rg", bash = "complete/rg.bash" }
+
+
+# ---- A Python tool
+
+# [tool.ruff]
+# description = "Python linter and formatter"
+# method = "uv-tool"
+
+
+# ---- Go
+
+# [tool.go]
+# description = "Go"
+# method = "download"
+# source = "go"
+# bin = ["bin/go", "bin/gofmt"]
+# version_cmd = "go version"
+
+
+# ---- A tool you use from its git repository
+# url follows the main branch. repo = "owner/name" stays on its releases instead.
+
+# [tool.antidote]
+# description = "zsh plugin manager"
+# method = "git"
+# url = "https://github.com/mattmc3/antidote.git"
+# elsewhere = ["~/.antidote"]
+
+
+# ---- Your own agent skills and instructions
+# One copy for Claude Code, opencode and pi. Each skill is a folder with a SKILL.md, such as
+# agents/skills/review/SKILL.md. Keep the /*, so other skills can be next to yours.
+
+# [config.agents]
+# description = "My skills and instructions, for every agent"
+
+# [config.agents.links]
+# "agents/AGENTS.md" = ["~/.claude/CLAUDE.md", "{config}/opencode/AGENTS.md", "~/.pi/agent/AGENTS.md"]
+# "agents/skills/*" = ["~/.claude/skills", "~/.agents/skills"] # opencode and pi read ~/.agents
+
+
+# ---- Agent skills from someone else
+# They're upgraded and uninstalled with the tool they're in. Agents do what a skill says, so read it first.
+
+# A repository that has the skill's folder in it:
+
+# [tool.marimo-pair]
+# description = "skill for working in marimo notebooks"
+# method = "git"
+# repo = "marimo-team/marimo-pair"
+# skills = ["skills/marimo-pair"]
+
+# A program that prints its skill:
+
+# [tool.herdr]
+# description = "terminal workspace manager"
+# repo = "herdrdev/herdr"
+# asset = "herdr-{os}-{arch}"
+# os = { macos = "macos" }
+# arch = { arm64 = "aarch64" }
+# skills = { herdr = { cmd = "herdr --skill" } }
+
+
+# ---- Every setting
+#   [config.NAME]  files in this folder, linked into place
+#   [tool.NAME]    programs to install
+#
+# links is a table of "path in this folder" = "where to link it". A destination starts
+# with ~/, {config}/ (~/.config) or {data}/ (~/.local/share), and can be a list to link
+# the same file in several places. "folder/*" links each item in the folder on its own,
+# next to whatever else is there.
+#
+# Every tool can have:
+#   description, requires
+#   method           github-release (the default), download, uv-tool, git or system
+#   bin              its commands: paths in the release, or { command = "path" }. Default: its name
+#   version_cmd      how to ask for its version, if not "COMMAND --version"
+#   version_regex    where the version is in the answer, as (...)
+#   pin              stay on this version
+#
+# github-release:    repo = "owner/name", and asset = the file to download, where * matches
+#                    anything, like the version, and {os} and {arch} come from the os and
+#                    arch tables (default: linux or darwin, x86_64 or arm64)
+#   man, completions what else to link, for download too: paths in the release, or for completions
+#                    { cmd = "..." } to make them with the tool itself
+#   skills           agent skills it comes with, for git tools too: folders with a SKILL.md, or
+#                    { NAME = { cmd = "..." } } if the tool prints its skill
+#   tag_prefix       what comes before the version in its tags, if not v
+# download:          source = "go"
+# uv-tool:           package = its name on PyPI, if it's different
+# git:               url to follow its main branch, or repo to stay on its release tags
+#   setup            a bash command to run in the new checkout
+#   elsewhere        folders where a checkout of your own counts as installed
+# system:            apt and brew package names, or macos = another command to run there
+#   lib              a library to look for instead of a command
+#   only             "linux" or "macos", if the other doesn't need it
+
+
+# ---- Your own configs and tools
+

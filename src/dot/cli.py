@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from dot import planning
-from dot.catalog import FILE_NAME, Catalog, Tool, load_catalog
+from dot.catalog import FILE_NAME, Catalog, Tool, create_catalog, load_catalog
 from dot.completion import ASK, fpath_hint, save_for_shells, suggest
 from dot.configs import config_note, config_status, missing_tools, short_destinations
 from dot.errors import DotError
@@ -27,14 +27,27 @@ def cmd_init(args: argparse.Namespace, paths: Paths) -> int:
     folder = Path(os.path.abspath(os.path.expanduser(args.folder)))
     if not folder.is_dir():
         raise DotError(f"{paths.tilde(folder)} isn't a folder")
+    file = folder / FILE_NAME
+    new = not os.path.lexists(file)
+    if new:
+        missing = f"{paths.tilde(folder)} has no {FILE_NAME}"
+        if not args.yes and not sys.stdin.isatty():
+            raise DotError(f"{missing}: add --yes to create one with examples")
+        if not confirm(f"{missing}. Create one with examples?", args.yes):
+            say("Nothing changed.")
+            return 0
+        create_catalog(folder)
     catalog = load_catalog(folder, paths)
     with locked(paths):
         profile = load_profile(paths)
         profile.dotfiles = paths.tilde(folder)
         save_profile(profile, paths)
         save_for_shells(paths)
-    found = f"{plural(len(catalog.configs), 'config')} and {plural(len(catalog.tools), 'tool')}"
-    say(f"dot now uses {paths.tilde(folder / FILE_NAME)}: {found}. See them with dot list.")
+    if new:
+        say(f"created {paths.tilde(file)}. It only has examples so far: open it to choose what dot manages.")
+    else:
+        found = f"{plural(len(catalog.configs), 'config')} and {plural(len(catalog.tools), 'tool')}"
+        say(f"dot now uses {paths.tilde(file)}: {found}. See them with dot list.")
     if hint := fpath_hint(paths):
         say(hint)
     if os.environ.get("DOT_DIR"):
@@ -278,6 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("init", cmd_init, f"choose the folder that has your dotfiles and {FILE_NAME}")
     p.add_argument("folder", metavar="FOLDER")
+    p.add_argument("-y", "--yes", action="store_true", help=f"create {FILE_NAME} without asking, if there isn't one")
     add("list", cmd_list, f"list every config and tool in {FILE_NAME}")
     p = add("status", cmd_status, "show which configs are linked and which tools are installed")
     p.add_argument("names", nargs="*", metavar="NAME", help="a config (lists each of its links) or a tool")

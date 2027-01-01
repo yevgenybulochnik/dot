@@ -124,6 +124,12 @@ class Catalog:
         return found
 
 
+def create_catalog(folder: Path) -> None:
+    """Write a dot.toml with only examples in it. Fails if there's one already."""
+    with open(folder / FILE_NAME, "x") as file:
+        file.write(Path(__file__).with_name("starter.toml").read_text())
+
+
 def load_catalog(folder: Path, paths: Paths) -> Catalog:
     file = folder / FILE_NAME
     try:
