@@ -75,7 +75,10 @@ class UvTool(Method):
                 if (folder / command).exists():
                     where = paths.tilde(folder / command)
                     raise DotError(f"{where} is there already and uv won't replace it: move it away first")
-        return Step(version, shlex.join(_command(tool, version, exact=not latest)), exact=not latest)
+        detail = shlex.join(_command(tool, version, exact=not latest))
+        if gone := (self._tool(tool)[1] or {}).keys() - _packages(tool.with_packages).keys():
+            detail += f" (removes {', '.join(sorted(gone))})"
+        return Step(version, detail, exact=not latest)
 
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
         try:
