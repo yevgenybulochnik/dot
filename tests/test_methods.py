@@ -39,6 +39,47 @@ def test_uv_tool_keeps_its_extra_packages(uv, home):
     assert (home / "uv-with/lint").read_text() == "plug, Other_One>=0.2, <1\n"
 
 
+def test_changing_the_extra_packages_of_an_installed_tool(uv, home):
+    plain, note = (uv.folder / "dot.toml").read_text(), "its extra packages aren't as in dot.toml: dot install lint"
+    uv("install", "lint@1.4", "--yes")
+    uv("unhold", "lint")
+    assert note not in row(uv, "lint")
+    uv.toml(WITH)
+    assert "↑ upgrade" in row(uv, "lint") and note in row(uv, "lint")
+    out = uv("sync", "--yes")  # adds them, and leaves upgrading for later
+    assert "install  lint 1.4  uv tool install --with plug --with 'Other_One>=0.2,<1' lint==1.4" in out
+    assert "1.4 " in row(uv, "lint") and note not in row(uv, "lint")
+    assert "Everything is in place" in uv("sync")
+    assert "dot has only had 1.4" in uv("rollback", "lint", "--yes", code=1)
+
+    uv.toml(WITH.replace("0.2", "0.3"))
+    assert note in row(uv, "lint")
+    uv("install", "lint", "--yes")
+    assert "0.3" in (home / "uv-with/lint").read_text() and note not in row(uv, "lint")
+    uv.toml(plain)
+    assert note in row(uv, "lint")
+    uv("install", "lint", "--yes")
+    assert (home / "uv-with/lint").read_text() == "" and note not in row(uv, "lint")
+
+
+def test_adopting_a_tool_adds_the_extra_packages_it_lacks(uv, home):
+    subprocess.run([home / "fake/uv", "tool", "install", "--quiet", "--with", "more", "lint==1.2"], check=True)
+    assert "adopt" in uv("install", "lint") and (home / "uv-with/lint").read_text() == "more\n"
+    uv("uninstall", "lint", "--yes")
+    subprocess.run([home / "fake/uv", "tool", "install", "--quiet", "lint==1.2"], check=True)
+    uv.toml(WITH)
+    assert "install  lint 1.2  uv tool install --with plug" in uv("install", "lint", "--yes")
+    assert "1.2 " in row(uv, "lint") and "plug" in (home / "uv-with/lint").read_text()
+
+
+def test_a_uv_that_can_not_list_extra_packages(uv, home):
+    fake = home / "fake/uv"
+    fake.write_text(fake.read_text().replace("list)", 'list) [ "$3" = --show-with ] && exit 2', 1))
+    uv.toml(WITH)
+    uv("install", "lint", "--yes")
+    assert "✓ latest" in row(uv, "lint") and "extra packages" not in row(uv, "lint")
+
+
 def test_uv_errors_are_shown_and_change_nothing(uv, home, github):
     uv("install", "lint@1.4", "--yes")
     assert "there is no version of lint==99" in uv("install", "lint@99", "--yes", code=1)

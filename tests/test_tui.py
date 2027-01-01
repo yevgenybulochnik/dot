@@ -9,6 +9,7 @@ from contextlib import contextmanager, redirect_stdout
 import pytest
 from fake_github import DEMO, demo, run
 from rich.color import ColorSystem
+from test_methods import WITH
 from test_skills import PRINTS, SKILL, skill, with_skill
 from textual.widgets import DataTable, RichLog, Static
 
@@ -629,3 +630,21 @@ def test_changed_skills_in_the_interface(ready, tui, home, github):
 
     tui(steps)
     assert skill(home, "demo") == f"{SKILL}2.0\n"
+
+
+# --- extra packages ---------------------------------------------------------------
+
+
+def test_changed_extra_packages_in_the_interface(uv, tui, home):
+    uv("install", "lint", "--yes")
+    uv.toml(WITH)
+
+    async def steps(s: Screen) -> None:
+        assert "its extra packages aren't as in dot.toml" in s.detail
+        assert "install  lint 1.5  uv tool install --with plug" in await s.review("i")
+        await s.go()
+        await s.back()
+        assert "its extra packages" not in s.detail
+
+    tui(steps)
+    assert "plug" in (home / "uv-with/lint").read_text()
