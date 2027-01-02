@@ -62,7 +62,7 @@ A tool's `method` in `dot.toml` says where it comes from:
 | --- | --- |
 | `github-release` (the default) | Downloads a GitHub release |
 | `download` | The same, from the project's own site. Go is the only one so far: `source = "go"` |
-| `uv-tool` | Runs `uv tool install`. A tool uv already has isn't installed again |
+| `uv-tool` | Runs `uv tool install`, for a package on PyPI or, with a `url`, in a git repository. A tool uv already has isn't installed again |
 | `git` | Clones a repository, into its `path` if it has one, and runs its `setup`. A checkout of your own, there or in one of its `elsewhere` folders, is left alone |
 | `system` | Shows the `apt` or `brew` command to run, or runs it with `--system` |
 
@@ -72,6 +72,7 @@ Releases are kept whole in `~/.local/share/dot/NAME/VERSION`, with links to thei
 - **`path`** puts a git checkout where the project itself expects it, such as `path = "~/.nvm"`. Then `.zshrc` can load it from there on every machine, with or without dot. What's there already is never replaced, moved or deleted: `dot status` shows it as `other`.
 - **Changing `path` later** doesn't move the checkout. `dot status` says where it is, and to uninstall the tool and install it again.
 - **Uninstalling a git tool** deletes its checkout and everything in it. For nvm, that includes the Node.js versions it installed, and their global npm packages.
+- **A `url` for a `uv-tool`** is for Python tools that aren't on PyPI. It follows the repository's main branch: `url = "https://github.com/me/tool.git"`. Its `package` is the name in the project's `pyproject.toml`, with any extras, such as `package = "tool[fast]"`.
 - **`with`** installs other packages next to a `uv-tool`, for features that need them. `with = ["tabulate"]` lets VisiData save tables as `github`, for example. After changing it, run `dot install` again; `dot status` shows when that's needed.
 - **`pin`** in `dot.toml` keeps a tool on one version. After changing it, run `dot install` again to switch.
 - **Requests:** GitHub allows 60 an hour without a login. dot uses the token from `GITHUB_TOKEN` or `gh auth login` if there is one.
@@ -97,6 +98,7 @@ skills = { herdr = { cmd = "herdr --skill" } } # a command that prints the skill
 
 - **They follow the tool:** upgrading or rolling back changes the skill too, and uninstalling removes it. Set `pin` to stay on a version you've read, as your agents do what a skill says.
 - **`{ NAME = "folder" }`** gives a skill another name. The folder is `"."` when the whole repository is the skill.
+- **For a `uv-tool`**, it's a folder in the installed package. `src/tool/skill` in the repository is usually `tool/skill` there.
 - **A skill of your own with the same name** is moved aside, and `dot uninstall` puts it back.
 - **After changing `skills`** in `dot.toml`, run `dot install NAME` again.
 - **Skills you write yourself** can stay in your dotfiles. Link them with a config, as `agents` does in [`example/dot.toml`](example/dot.toml).

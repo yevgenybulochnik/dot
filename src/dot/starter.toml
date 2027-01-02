@@ -162,11 +162,12 @@
 #                    arch tables (default: linux or darwin, x86_64 or arm64)
 #   man, completions what else to link, for download too: paths in the release, or for completions
 #                    { cmd = "..." } to make them with the tool itself
-#   skills           agent skills it comes with, for git tools too: folders with a SKILL.md, or
-#                    { NAME = { cmd = "..." } } if the tool prints its skill
+#   skills           agent skills it comes with, for git and uv tools too: folders with a SKILL.md,
+#                    or { NAME = { cmd = "..." } } if a release prints its skill
 #   tag_prefix       what comes before the version in its tags, if not v
 # download:          source = "go"
 # uv-tool:           package = its name on PyPI, if it's different
+#   url              a git repository to install it from instead, following its main branch
 #   with             other packages to install next to it, for features that need them
 # git:               url to follow its main branch, or repo to stay on its release tags
 #   setup            a bash command to run in the new checkout
