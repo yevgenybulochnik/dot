@@ -33,6 +33,11 @@ def _not_dots(folder: Path, paths: Paths) -> DotError:
     return DotError(f"{paths.tilde(folder)} is there already, so dot leaves it alone: move it away first")
 
 
+def _is_replaced(record: ToolRecord) -> bool:
+    """Whether the checkout is gone from its path, and something else is there now."""
+    return bool(record.folder) and occupied(record.folder) and not (record.folder / ".git").exists()
+
+
 class Git(Method):
     def source(self, tool: Tool) -> str:
         return f"github:{tool.repo}" if tool.repo else f"git:{tool.url}"
@@ -71,6 +76,15 @@ class Git(Method):
 
     def record(self, tool: Tool, version: str) -> ToolRecord:
         return ToolRecord(tool.method, version, folder=tool.path)
+
+    def removal(self, name: str, record: ToolRecord, paths: Paths) -> str:
+        if _is_replaced(record):
+            return f"leaves {paths.tilde(record.folder)} alone: it's not dot's checkout any more"
+        return super().removal(name, record, paths)
+
+    def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
+        if not _is_replaced(record):
+            super().remove(name, record, paths)
 
     def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
         return self._version_at(tool, self.files_of(tool, paths))
