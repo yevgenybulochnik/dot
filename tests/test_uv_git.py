@@ -4,6 +4,7 @@ import subprocess
 
 import pytest
 from fake_github import row
+from test_skills import SKILL, skill, skills
 
 
 @pytest.fixture
@@ -83,3 +84,27 @@ def test_changing_where_it_comes_from(uv, home, repo, url, lint):
         uv("install", "lint", "--yes")
         assert "✓ latest" in row(uv, "lint")
         uv("uninstall", "lint", "--yes")
+
+
+def test_skills_in_the_installed_package(uv, home, repo, lint):
+    def commit(text: str) -> None:
+        (repo.folder / "lint/skill").mkdir(parents=True, exist_ok=True)
+        (repo.folder / "lint/skill/SKILL.md").write_text(f"{SKILL}{text}\n")
+        repo.commit(text)
+
+    commit("one")
+    uv.toml(lint)
+    uv("install", "lint", "--yes")
+    uv.toml(lint + 'skills = { linting = "lint/skill" }\n')
+    assert "its skills aren't linked as in dot.toml" in row(uv, "lint")
+    assert "relink   lint  links its skills" in uv("sync", "--yes")
+    assert skill(home, "linting") == f"{SKILL}one\n" and "✓ latest" in row(uv, "lint")
+    commit("two")
+    uv("upgrade", "lint", "--yes")
+    assert skill(home, "linting") == f"{SKILL}two\n"
+    uv("uninstall", "lint", "--yes")
+    assert skills(home) == []
+
+    uv.toml(lint + 'skills = ["src/lint/skill"]\n')  # where it is in the repository
+    assert "lint has no skill skill: there's no SKILL.md in src/lint/skill" in uv("install", "lint", "--yes")
+    assert skills(home) == [] and "✓ latest" in row(uv, "lint")

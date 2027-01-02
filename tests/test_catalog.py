@@ -76,7 +76,15 @@ def test_needed_tools_come_after_what_they_require(load):
             '[tool.a]\nmethod = "git"\nrepo = "a/a"\nskills = { a = { cmd = "a" } }\n',
             "skill a must be a folder in the checkout",
         ),
-        ('[tool.a]\nmethod = "uv-tool"\nskills = ["a"]\n', "can't have skills: only releases and git tools can"),
+        (
+            '[tool.a]\nmethod = "system"\nskills = ["a"]\n',
+            "tool a can't have skills: its package manager has the files",
+        ),
+        (
+            '[tool.a]\nmethod = "uv-tool"\nskills = { a = { cmd = "a" } }\n',
+            "skill a must be a folder in the installed package",
+        ),
+        ('[tool.a]\nmethod = "uv-tool"\nskills = { a = "." }\n', "skill a must be a folder in the installed package"),
         (
             '[tool.a]\nmethod = "uv-tool"\ncompletions = { zsh = { cmd = "a" } }\n',
             "tool a can't have completions: only releases can",
