@@ -78,8 +78,8 @@ method = "uv-tool"
 description = "Node.js versions"
 method = "git"
 repo = "nvm-sh/nvm"
+path = "~/.nvm" # where .zshrc loads it from
 setup = 'export NVM_DIR="$PWD" && . ./nvm.sh && nvm install --lts --no-progress'
-elsewhere = ["~/.nvm"]
 requires = ["git", "libatomic"]
 
 [tool.git]

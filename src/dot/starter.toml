@@ -96,13 +96,14 @@
 
 
 # ---- A tool you use from its git repository
-# url follows the main branch. repo = "owner/name" stays on its releases instead.
+# url follows the main branch. repo = "owner/name" stays on its releases instead. path is where
+# your .zshrc loads it from: a checkout that's there already is left alone.
 
 # [tool.antidote]
 # description = "zsh plugin manager"
 # method = "git"
 # url = "https://github.com/mattmc3/antidote.git"
-# elsewhere = ["~/.antidote"]
+# path = "~/.antidote"
 
 
 # ---- Your own agent skills and instructions
