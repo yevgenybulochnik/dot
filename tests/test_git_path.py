@@ -1,10 +1,81 @@
 """Git tools with a path: the checkout goes where the project itself expects it."""
 
 import json
+import os
+import subprocess
 
-from fake_github import NVM
+import pytest
+from fake_github import NVM, row
 
+AT = NVM.replace('elsewhere = ["~/.nvm"]', 'path = "~/.nvm"')
 DEFAULT = ".local/share/dot/nvm"
+
+
+def test_the_checkout_goes_to_path_and_is_managed_there(dot, home, repo):
+    dot.toml(AT)
+    folder = home / ".nvm"
+    assert "/me/nvm.git ~/.nvm, then its setup" in dot("install", "nvm@1.0", "--yes")
+    assert (folder / "file").read_text() == "one" and (folder / "set-up").read_text() == f"{folder}\n"
+    assert not (home / DEFAULT).exists()
+    (folder / "node").write_text("installed by nvm\n")
+    dot("unhold", "nvm")
+    assert "git checkout in ~/.nvm" in dot("upgrade", "nvm", "--yes")
+    assert (folder / "file").read_text() == "two" and "✓ latest" in row(dot, "nvm")
+    dot("rollback", "nvm", "--yes")
+    assert (folder / "file").read_text() == "one" and (folder / "node").exists()
+    dot.toml("")
+    assert "deletes ~/.nvm and everything in it" in dot("uninstall", "nvm", "--yes")
+    assert not folder.exists()
+
+
+def test_a_missing_checkout_is_repaired_there(dot, home, repo):
+    dot.toml(AT)
+    dot("install", "nvm@1.0", "--yes")
+    (home / ".nvm").rename(home / "gone")
+    assert "files are missing: dot install nvm repairs it" in row(dot, "nvm")
+    dot("sync", "--yes")
+    assert (home / ".nvm/file").read_text() == "one" and not (home / DEFAULT).exists()
+
+
+def a_folder(path):
+    path.mkdir()
+    (path / "mine").write_text("mine\n")
+
+
+@pytest.mark.parametrize(
+    "make", [a_folder, lambda path: path.write_text("mine\n"), lambda path: os.symlink("nowhere", path)]
+)
+def test_what_is_there_already_is_left_alone(dot, home, repo, paths, make):
+    make(home / ".nvm")
+    before = os.lstat(home / ".nvm")
+    dot.toml(AT)
+    assert "other   in ~/.nvm, which dot leaves alone" in row(dot, "nvm")
+    assert "keep" in dot("install", "nvm", "--yes") and "keep" in dot("upgrade", "nvm", "--yes")
+    assert "it's in ~/.nvm, which dot leaves alone" in dot("install", "nvm@1.0", "--yes", code=1)
+    assert "not installed by dot" in dot("uninstall", "nvm", "--yes")
+    assert os.lstat(home / ".nvm") == before and not paths.backups.exists() and not (home / DEFAULT).exists()
+
+
+def test_a_checkout_of_your_own_is_left_alone_wherever_it_is(dot, home, repo):
+    dot.toml(AT + 'elsewhere = ["~/mine"]\n')
+    subprocess.run(["git", "clone", "--quiet", "--branch", "v1.0", repo.folder, home / "mine"], check=True)
+    assert "1.0        1.1     other   in ~/mine, which dot leaves alone" in row(dot, "nvm")
+    (home / "mine").rename(home / ".nvm")
+    assert "1.0        1.1     other   in ~/.nvm, which dot leaves alone" in row(dot, "nvm")
+
+
+def test_failed_setup_leaves_nothing_at_path(dot, home, repo):
+    dot.toml(AT.replace("echo", "touch node; false; exit 3 #"))
+    assert "its setup failed" in dot("install", "nvm", "--yes", code=1)
+    assert not os.path.lexists(home / ".nvm") and "✗ missing" in row(dot, "nvm")
+
+
+def test_a_config_needs_it_at_path(dot, home, repo):
+    dot.toml(AT + '[config.zsh]\nlinks = { ".zshrc" = "~/.zshrc" }\nrequires = ["nvm"]\n')
+    (home / DEFAULT / ".git").mkdir(parents=True)  # where .zshrc doesn't look
+    assert "needs nvm" in dot("status", "zsh")
+    dot("install", "nvm", "--yes")
+    assert "needs nvm" not in dot("status", "zsh")
 
 
 def test_uninstall_deletes_the_folder_in_the_record(dot, home, repo, paths):

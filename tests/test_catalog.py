@@ -83,6 +83,11 @@ def test_needed_tools_come_after_what_they_require(load):
         ),
         ('[tool.a]\nmethod = "git"\nurl = "a"\nman = ["a.1"]\n', "tool a can't have man: only releases can"),
         ('[tool.a]\nmethod = "git"\nurl = "a"\nwith = ["b"]\n', "tool a can't have with: only uv-tool can"),
+        ('[tool.a]\nmethod = "uv-tool"\npath = "~/a"\n', "tool a can't have path: only git tools can"),
+        ('[tool.a]\nmethod = "git"\nurl = "a"\npath = "a"\n', 'tool a: "a" must start with ~/'),
+        ('[tool.a]\nmethod = "git"\nurl = "a"\npath = ""\n', 'tool a: "" must start with ~/'),
+        ('[tool.a]\nmethod = "git"\nurl = "a"\npath = "~/.local/"\n', "path must be a folder of its own, not ~/.local"),
+        ('[tool.a]\nmethod = "git"\nurl = "a"\npath = "{data}/dot"\n', "path must be a folder of its own"),
         (
             '[tool.a]\nmethod = "uv-tool"\nwith = ["b c"]\n',
             'with needs packages on PyPI, like "NAME" or "NAME>=1.0", not "b c"',
