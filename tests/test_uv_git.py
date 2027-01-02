@@ -68,3 +68,18 @@ def test_a_copy_that_was_replaced_by_hand(uv, home, repo, lint):
     assert "1.2 " in row(uv, "lint") and "↑ upgrade" in row(uv, "lint")
     uv("upgrade", "lint", "--yes")
     assert "✓ latest" in row(uv, "lint")
+
+
+def test_changing_where_it_comes_from(uv, home, repo, url, lint):
+    plain = (uv.folder / "dot.toml").read_text()
+    for before, after, was, now in ((plain, lint, "PyPI", url), (lint, plain, url, "PyPI")):
+        uv.toml(before)
+        uv("install", "lint", "--yes")
+        uv.toml(after)
+        note = f"dot installed it from {was}, and dot.toml now says {now}: dot uninstall lint, then install it again"
+        assert note in row(uv, "lint")
+        assert note in uv("install", "lint", "--yes", code=1) and note in uv("upgrade", "lint", "--yes", code=1)
+        uv("uninstall", "lint", "--yes")
+        uv("install", "lint", "--yes")
+        assert "✓ latest" in row(uv, "lint")
+        uv("uninstall", "lint", "--yes")
