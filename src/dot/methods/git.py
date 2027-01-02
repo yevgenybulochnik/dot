@@ -29,6 +29,10 @@ def _url(tool: Tool) -> str:
     return tool.url or f"{net.GITHUB}/{tool.repo}.git"
 
 
+def _not_dots(folder: Path, paths: Paths) -> DotError:
+    return DotError(f"{paths.tilde(folder)} is there already, so dot leaves it alone: move it away first")
+
+
 class Git(Method):
     def source(self, tool: Tool) -> str:
         return f"github:{tool.repo}" if tool.repo else f"git:{tool.url}"
@@ -91,6 +95,8 @@ class Git(Method):
             return Step(
                 version, f"git {'checkout' if tool.repo else 'pull'} in {paths.tilde(folder)}", exact=not latest
             )
+        if tool.path and occupied(folder):
+            raise _not_dots(folder, paths)
         detail = f"git clone {_url(tool)}" + (f" {paths.tilde(folder)}" if tool.path else "")
         if folder.exists():
             detail += f", after moving {paths.tilde(folder)} aside (it isn't a checkout dot knows)"
@@ -111,8 +117,12 @@ class Git(Method):
 
     def _clone(self, tool: Tool, version: str, folder: Path, backups: Path, paths: Paths) -> None:
         # Never deleted: it may hold more than the checkout, like the Node.js versions in nvm's.
-        moved = move_aside(folder, backups, paths) if folder.exists() else None
+        moved = move_aside(folder, backups, paths) if folder.exists() and not tool.path else None
         folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir()  # git is fine with an empty folder, and this way a failure only deletes what dot put there
+        except FileExistsError:
+            raise _not_dots(folder, paths) from None
         try:
             _git("clone", "--quiet", _url(tool), folder, timeout=600)
             if tool.repo:
