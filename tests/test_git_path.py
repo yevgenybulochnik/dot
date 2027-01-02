@@ -46,14 +46,18 @@ def a_folder(path):
     "make", [a_folder, lambda path: path.write_text("mine\n"), lambda path: os.symlink("nowhere", path)]
 )
 def test_what_is_there_already_is_left_alone(dot, home, repo, paths, make):
+    def now() -> tuple[int, int]:
+        there = os.lstat(home / ".nvm")
+        return there.st_ino, there.st_mtime_ns  # not when it was last read, which looking at it changes
+
     make(home / ".nvm")
-    before = os.lstat(home / ".nvm")
+    before = now()
     dot.toml(AT)
     assert "other   in ~/.nvm, which dot leaves alone" in row(dot, "nvm")
     assert "keep" in dot("install", "nvm", "--yes") and "keep" in dot("upgrade", "nvm", "--yes")
     assert "it's in ~/.nvm, which dot leaves alone" in dot("install", "nvm@1.0", "--yes", code=1)
     assert "not installed by dot" in dot("uninstall", "nvm", "--yes")
-    assert os.lstat(home / ".nvm") == before and not paths.backups.exists() and not (home / DEFAULT).exists()
+    assert now() == before and not paths.backups.exists() and not (home / DEFAULT).exists()
 
 
 def test_what_gets_there_after_the_plan_is_left_alone(dot, home, repo, paths, monkeypatch):
