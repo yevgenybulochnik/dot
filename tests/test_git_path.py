@@ -77,6 +77,15 @@ def test_a_repair_moves_nothing_at_path_aside(dot, home, repo, paths):
     assert (home / ".nvm/mine").read_text() == "mine\n" and not paths.backups.exists()
 
 
+def test_uninstall_leaves_what_replaced_the_checkout(dot, home, repo):
+    dot.toml(AT)
+    dot("install", "nvm", "--yes")
+    (home / ".nvm").rename(home / "gone")
+    a_folder(home / ".nvm")
+    assert "leaves ~/.nvm alone: it's not dot's checkout any more" in dot("uninstall", "nvm", "--yes")
+    assert (home / ".nvm/mine").exists() and "other   in ~/.nvm" in row(dot, "nvm")
+
+
 def test_a_checkout_of_your_own_is_left_alone_wherever_it_is(dot, home, repo):
     dot.toml(AT + 'elsewhere = ["~/mine"]\n')
     subprocess.run(["git", "clone", "--quiet", "--branch", "v1.0", repo.folder, home / "mine"], check=True)
