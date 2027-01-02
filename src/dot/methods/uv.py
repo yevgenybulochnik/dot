@@ -6,6 +6,7 @@ import shutil
 import threading
 from collections.abc import Iterable
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from packaging.requirements import InvalidRequirement, Requirement
@@ -23,10 +24,17 @@ from dot.system import run, try_run
 type Packages = dict[str, str]  # extra packages: name -> the versions it can have, if that's limited
 
 
+@dataclass(frozen=True)
+class Copy:
+    """What uv has of a tool."""
+
+    version: str
+    packages: Packages | None  # None when this uv can't tell
+
+
 class UvTool(Method):
     def __init__(self):
-        # Each tool's version and extra packages. It's kept, as every uv tool asks for it.
-        self._list: dict[str, tuple[str, Packages | None]] | None = None
+        self._list: dict[str, Copy] | None = None  # kept, as every uv tool asks for it
         self._lock = threading.Lock()
 
     def refresh(self) -> None:
@@ -51,32 +59,35 @@ class UvTool(Method):
         return f"https://pypi.org/project/{_name(tool.package)}/#history"
 
     def find(self, tool: Tool, paths: Paths) -> Installed:
-        version, packages = self._tool(tool)
-        if not version:
+        copy = self._copy(tool)
+        if not copy:
             return super().find(tool, paths)
         # Any others it has were put there by hand, so they can stay until dot has a reason to install it again.
-        lacks_some = packages is not None and not _packages(tool.with_packages).items() <= packages.items()
+        wanted = _packages(tool.with_packages)
+        lacks_some = copy.packages is not None and not wanted.items() <= copy.packages.items()
         note = f"installed with uv: dot install {tool.name} to manage it here"
-        return Installed("uv", version, note, packages_changed=lacks_some)
+        return Installed("uv", copy.version, note, packages_changed=lacks_some)
 
-    def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
-        return self._tool(tool)[0]
+    def installed(self, tool: Tool, record: ToolRecord | None, paths: Paths) -> str | None:
+        copy = self._copy(tool)
+        return copy.version if copy else None
 
     def packages_changed(self, tool: Tool) -> bool:
-        packages = self._tool(tool)[1]
-        return packages is not None and packages != _packages(tool.with_packages)
+        copy = self._copy(tool)
+        return bool(copy) and copy.packages not in (None, _packages(tool.with_packages))
 
     def prepare(self, tool: Tool, version: str, latest: str | None, record: ToolRecord | None, paths: Paths) -> Step:
         if not shutil.which("uv"):
             raise DotError("uv isn't on PATH, and dot needs it to install Python tools")
-        if not self._tool(tool)[0]:
+        copy = self._copy(tool)
+        if not copy:
             folder = Path(run(["uv", "tool", "dir", "--bin"], timeout=30).strip())
             for command in tool.bins:
                 if (folder / command).exists():
                     where = paths.tilde(folder / command)
                     raise DotError(f"{where} is there already and uv won't replace it: move it away first")
         detail = shlex.join(_command(tool, version, exact=not latest))
-        if gone := (self._tool(tool)[1] or {}).keys() - _packages(tool.with_packages).keys():
+        if copy and (gone := (copy.packages or {}).keys() - _packages(tool.with_packages).keys()):
             detail += f" (removes {', '.join(sorted(gone))})"
         return Step(version, detail, exact=not latest)
 
@@ -85,7 +96,7 @@ class UvTool(Method):
             run(_command(tool, step.version, step.exact, "--quiet"), timeout=900)
         finally:
             self.refresh()
-        if version := self._tool(tool)[0]:
+        if version := self.installed(tool, None, paths):
             return version  # not always the newest on PyPI, which can need another Python
         raise DotError(f"uv tool list doesn't have {tool.package} after installing it")
 
@@ -97,17 +108,16 @@ class UvTool(Method):
 
     def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
         self.refresh()
-        if record.package in self._tools():
+        if record.package in self._copies():
             try:
                 run(["uv", "tool", "uninstall", record.package], timeout=60)
             finally:
                 self.refresh()
 
-    def _tool(self, tool: Tool) -> tuple[str | None, Packages | None]:
-        """Its version and extra packages, as far as uv can tell."""
-        return self._tools().get(_name(tool.package), (None, None))
+    def _copy(self, tool: Tool) -> Copy | None:
+        return self._copies().get(_name(tool.package))
 
-    def _tools(self) -> dict[str, tuple[str, Packages | None]]:
+    def _copies(self) -> dict[str, Copy]:
         with self._lock:
             if self._list is None:
                 can_tell, out, _ = try_run(["uv", "tool", "list", "--show-with"], timeout=60)
@@ -117,7 +127,7 @@ class UvTool(Method):
                 for m in re.finditer(r"^([\w.-]+) v(\S+)(?: \[with: (.*)\])?", out, re.MULTILINE):
                     # Between packages there's a comma, and between two limits on a version too: a>=1, <2, b
                     extra = re.split(r", (?=\w)", m[3]) if m[3] else []
-                    self._list[m[1]] = m[2], _packages(extra) if can_tell else None
+                    self._list[m[1]] = Copy(m[2], _packages(extra) if can_tell else None)
             return self._list
 
 
