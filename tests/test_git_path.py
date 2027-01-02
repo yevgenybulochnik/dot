@@ -56,6 +56,27 @@ def test_what_is_there_already_is_left_alone(dot, home, repo, paths, make):
     assert os.lstat(home / ".nvm") == before and not paths.backups.exists() and not (home / DEFAULT).exists()
 
 
+def test_what_gets_there_after_the_plan_is_left_alone(dot, home, repo, paths, monkeypatch):
+    def answer(_):
+        a_folder(home / ".nvm")
+        return "y"
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", answer)
+    dot.toml(AT)
+    assert "~/.nvm is there already, so dot leaves it alone" in dot("install", "nvm", code=1)
+    assert (home / ".nvm/mine").read_text() == "mine\n" and not paths.backups.exists()
+
+
+def test_a_repair_moves_nothing_at_path_aside(dot, home, repo, paths):
+    dot.toml(AT)
+    dot("install", "nvm", "--yes")
+    (home / ".nvm").rename(home / "gone")
+    a_folder(home / ".nvm")
+    assert "~/.nvm is there already, so dot leaves it alone" in dot("install", "nvm", "--yes", code=1)
+    assert (home / ".nvm/mine").read_text() == "mine\n" and not paths.backups.exists()
+
+
 def test_a_checkout_of_your_own_is_left_alone_wherever_it_is(dot, home, repo):
     dot.toml(AT + 'elsewhere = ["~/mine"]\n')
     subprocess.run(["git", "clone", "--quiet", "--branch", "v1.0", repo.folder, home / "mine"], check=True)
