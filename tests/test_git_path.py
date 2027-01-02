@@ -85,6 +85,40 @@ def test_a_checkout_of_your_own_is_left_alone_wherever_it_is(dot, home, repo):
     assert "1.0        1.1     other   in ~/.nvm, which dot leaves alone" in row(dot, "nvm")
 
 
+OTHER = AT.replace("~/.nvm", "~/other")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "was", "now"),
+    [(NVM, AT, f"~/{DEFAULT}", "~/.nvm"), (AT, OTHER, "~/.nvm", "~/other"), (AT, NVM, "~/.nvm", f"~/{DEFAULT}")],
+)
+def test_changing_path_later(dot, home, repo, before, after, was, now):
+    old, new = (home / folder.removeprefix("~/") for folder in (was, now))
+    dot.toml(before)
+    dot("install", "nvm@1.0", "--yes")
+    dot("install", "nvm@1.1", "--yes")
+    (old / "node").write_text("installed by nvm\n")
+    dot.toml(after)
+    note = f"dot installed it in {was}, and dot.toml now says {now}: dot uninstall nvm, then install it again"
+    assert note in row(dot, "nvm")
+    for command in ("install", "upgrade", "rollback"):
+        assert note in dot(command, "nvm", "--yes", code=1)
+    assert note in dot("sync", "--yes", code=1)
+    assert (old / "node").exists() and not new.exists()
+
+    assert f"deletes {was} and everything in it" in dot("uninstall", "nvm", "--yes")
+    assert not old.exists()
+    dot("install", "nvm", "--yes")
+    assert (new / "file").read_text() == "two" and "✓ latest" in row(dot, "nvm")
+
+
+def test_writing_the_usual_folder_as_path_changes_nothing(dot, home, repo):
+    dot.toml(NVM)
+    dot("install", "nvm", "--yes")
+    dot.toml(AT.replace("~/.nvm", "{data}/dot/nvm/"))
+    assert "✓ latest" in row(dot, "nvm") and "already installed" in dot("install", "nvm", "--yes")
+
+
 def test_failed_setup_leaves_nothing_at_path(dot, home, repo):
     dot.toml(AT.replace("echo", "touch node; false; exit 3 #"))
     assert "its setup failed" in dot("install", "nvm", "--yes", code=1)
