@@ -45,7 +45,7 @@ def detect(tool: Tool, state: State, paths: Paths) -> Installed:
     method, record = METHODS[tool.method], state.tools.get(tool.name)
     if not record:
         return method.find(tool, paths)
-    if problem := _changed_method(tool, record):
+    if problem := _changed_source(tool, record, paths):
         return Installed("broken", record.version, problem)
     version = method.installed(tool, record, paths)
     if not version:
@@ -76,13 +76,16 @@ def _skills_changed(tool: Tool, record: ToolRecord, paths: Paths) -> bool:
     return not as_wanted or bool(method.unwritten_skills(tool, paths))
 
 
-def _changed_method(tool: Tool, record: ToolRecord) -> str:
+def _changed_source(tool: Tool, record: ToolRecord, paths: Paths) -> str:
     """Why dot.toml no longer describes what dot installed, if that's so."""
-    now = METHODS[tool.method].record(tool, record.version)
-    if (now.method, now.package) == (record.method, record.package):
+    now, usual = METHODS[tool.method].record(tool, record.version), folder_of(tool.name, paths)
+    if (now.method, now.package) != (record.method, record.package):
+        why = f"dot installed it as {f'{record.method} {record.package}'.strip()}, and {FILE_NAME} has changed"
+    elif (was := record.folder or usual) != (folder := now.folder or usual):
+        why = f"dot installed it in {paths.tilde(was)}, and {FILE_NAME} now says {paths.tilde(folder)}"
+    else:
         return ""
-    was = f"{record.method} {record.package}".strip()
-    return f"dot installed it as {was}, and dot.toml has changed: dot uninstall {tool.name}, then install it again"
+    return f"{why}: dot uninstall {tool.name}, then install it again"
 
 
 def detect_all(tools: list[Tool], state: State, paths: Paths) -> dict[str, Installed]:
@@ -223,7 +226,7 @@ def _plan_install(
     plan: ToolPlan, version: str | None, installed: Installed, latest: Latest, state: State, paths: Paths
 ) -> None:
     tool, method, record = plan.tool, METHODS[plan.tool.method], state.tools.get(plan.tool.name)
-    if record and (problem := _changed_method(tool, record)):
+    if record and (problem := _changed_source(tool, record, paths)):
         raise DotError(problem)
     if installed.source == "system" or not method.installs:
         if version:
@@ -307,7 +310,7 @@ def _plan_rollback(plan: ToolPlan, state: State, paths: Paths) -> None:
     tool, method, record = plan.tool, METHODS[plan.tool.method], state.tools.get(plan.tool.name)
     if not record:
         raise DotError("dot didn't install it")
-    if problem := _changed_method(tool, record):
+    if problem := _changed_source(tool, record, paths):
         raise DotError(problem)
     if tool.pin:
         raise DotError(f"dot.toml pins it to {tool.pin}: change the pin instead")
