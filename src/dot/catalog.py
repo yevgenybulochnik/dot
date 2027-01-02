@@ -301,14 +301,16 @@ def _is_package(text: str) -> bool:
 
 
 def _skill_mistakes(where: str, method: str, skills: dict) -> Iterator[str]:
-    if skills and method not in (*RELEASES, "git"):
-        yield f"{where} can't have skills: only releases and git tools can"
+    if skills and method == "system":
+        yield f"{where} can't have skills: its package manager has the files"
         return
     for name, source in skills.items():
         if not name and source == ".":
             yield f'{where}: skill "." has no name, so give it a name: skills = {{ NAME = "." }}'
         elif not re.fullmatch(r"\w[\w.-]*", name):
             yield f'{where}: "{name}" can\'t be the name of a skill'
+        elif method == "uv-tool" and (source == "." or not isinstance(source, str)):
+            yield f"{where}: skill {name} must be a folder in the installed package"
         elif isinstance(source, str):
             if source != "." and not _is_inside(source):  # "." when the whole repository is the skill
                 yield _not_inside(where, "skills", source)

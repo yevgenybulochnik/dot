@@ -121,6 +121,9 @@ class UvTool(Method):
     def record(self, tool: Tool, version: str) -> ToolRecord:
         return ToolRecord(tool.method, version, package=_name(tool.package), url=tool.url)
 
+    def files_of(self, tool: Tool, paths: Paths) -> Path:
+        return self._packages_of(tool)
+
     def removal(self, name: str, record: ToolRecord, paths: Paths) -> str:
         return f"uv tool uninstall {record.package}"
 
@@ -136,7 +139,7 @@ class UvTool(Method):
         """The one uv installed, or None if its copy didn't come from the url in dot.toml."""
         if not tool.url or not self._copy(tool):
             return None
-        for file in self._files(tool).glob("*.dist-info/direct_url.json"):  # where every installer writes it down
+        for file in self._packages_of(tool).glob("*.dist-info/direct_url.json"):  # where every installer writes it down
             if canonicalize_name(file.parent.name.partition("-")[0]) == _name(tool.package):
                 with suppress(OSError, ValueError, KeyError, TypeError):
                     source = json.loads(file.read_text())
@@ -144,7 +147,7 @@ class UvTool(Method):
                         return source["vcs_info"]["commit_id"][:SHORT]
         return None
 
-    def _files(self, tool: Tool) -> Path:
+    def _packages_of(self, tool: Tool) -> Path:
         """The folder with the packages that uv installed for it."""
         with self._lock:
             if self._folder is None:
