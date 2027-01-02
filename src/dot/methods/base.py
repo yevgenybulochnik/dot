@@ -145,10 +145,10 @@ class Method:
 
     def removal(self, name: str, record: ToolRecord, paths: Paths) -> str:
         """What uninstalling does, for the plan."""
-        return f"deletes {paths.tilde(folder_of(name, paths))} and everything in it"
+        return f"deletes {paths.tilde(record.folder or folder_of(name, paths))} and everything in it"
 
     def remove(self, name: str, record: ToolRecord, paths: Paths) -> None:
-        if (folder := folder_of(name, paths)).exists():
+        if (folder := record.folder or folder_of(name, paths)).exists():
             shutil.rmtree(folder)
 
 
