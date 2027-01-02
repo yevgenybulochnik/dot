@@ -169,7 +169,9 @@
 #   with             other packages to install next to it, for features that need them
 # git:               url to follow its main branch, or repo to stay on its release tags
 #   setup            a bash command to run in the new checkout
-#   elsewhere        folders where a checkout of your own counts as installed
+#   path             where the checkout goes, if something expects it in a given place. What's there
+#                    already is left alone
+#   elsewhere        other folders where a checkout of your own counts as installed
 # system:            apt and brew package names, or macos = another command to run there
 #   lib              a library to look for instead of a command
 #   only             "linux" or "macos", if the other doesn't need it

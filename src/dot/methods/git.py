@@ -1,4 +1,4 @@
-"""Git checkouts, kept in ~/.local/share/dot/NAME.
+"""Git checkouts, kept in ~/.local/share/dot/NAME or in the tool's `path`.
 
 A tool with a `repo` sits on its latest GitHub release tag. One with a `url` follows
 the branch the project shows first, and its version is a commit.
@@ -10,7 +10,7 @@ from pathlib import Path
 from dot import net
 from dot.catalog import Tool
 from dot.errors import DotError
-from dot.links import move_aside
+from dot.links import move_aside, occupied
 from dot.methods.base import Installed, Method, Step, folder_of
 from dot.paths import Paths
 from dot.state import ToolRecord
@@ -54,14 +54,22 @@ class Git(Method):
         return tool.url.removesuffix(".git") if tool.url.startswith("https://") else None
 
     def find(self, tool: Tool, paths: Paths) -> Installed:
-        for folder in tool.elsewhere:
-            if folder.is_dir():
-                version = self._version_at(tool, folder)
-                return Installed("other", version, f"in {paths.tilde(folder)}, which dot leaves alone")
+        there = [folder for folder in tool.elsewhere if folder.is_dir()]
+        if tool.path and occupied(tool.path):  # whatever it is, it isn't dot's to replace
+            there.insert(0, tool.path)
+        for folder in there:
+            version = self._version_at(tool, folder)
+            return Installed("other", version, f"in {paths.tilde(folder)}, which dot leaves alone")
         return Installed("missing")
 
+    def files_of(self, tool: Tool, paths: Paths) -> Path:
+        return tool.path or folder_of(tool.name, paths)
+
+    def record(self, tool: Tool, version: str) -> ToolRecord:
+        return ToolRecord(tool.method, version, folder=tool.path)
+
     def installed(self, tool: Tool, record: ToolRecord, paths: Paths) -> str | None:
-        return self._version_at(tool, folder_of(tool.name, paths))
+        return self._version_at(tool, self.files_of(tool, paths))
 
     def _version_at(self, tool: Tool, folder: Path) -> str | None:
         if not (folder / ".git").exists():
@@ -78,12 +86,12 @@ class Git(Method):
             raise DotError("git isn't installed")
         if not tool.repo and not latest:
             raise DotError(f"it follows {tool.url}, which has no versions to choose from")
-        folder = folder_of(tool.name, paths)
+        folder = self.files_of(tool, paths)
         if record and self._version_at(tool, folder):
             return Step(
                 version, f"git {'checkout' if tool.repo else 'pull'} in {paths.tilde(folder)}", exact=not latest
             )
-        detail = f"git clone {_url(tool)}"
+        detail = f"git clone {_url(tool)}" + (f" {paths.tilde(folder)}" if tool.path else "")
         if folder.exists():
             detail += f", after moving {paths.tilde(folder)} aside (it isn't a checkout dot knows)"
         if tool.setup:
@@ -91,7 +99,7 @@ class Git(Method):
         return Step(version, detail, exact=not latest, clone=True)
 
     def install(self, tool: Tool, step: Step, backups: Path, paths: Paths) -> str:
-        folder = folder_of(tool.name, paths)
+        folder = self.files_of(tool, paths)
         if step.clone:
             self._clone(tool, step.version, folder, backups, paths)
         elif tool.repo:

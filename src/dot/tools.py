@@ -32,7 +32,7 @@ def is_installed(tool: Tool, paths: Paths) -> bool:
     if tool.lib:
         return ctypes.util.find_library(tool.lib) is not None
     if tool.method == "git":
-        folders = [folder_of(tool.name, paths) / ".git", *tool.elsewhere]
+        folders = [tool.path or folder_of(tool.name, paths) / ".git", *tool.elsewhere]
         return any(folder.exists() for folder in folders)
     # A system package counts once all its commands are here; for the rest the main one will do.
     commands = list(tool.bins) if tool.method == "system" else [tool.command]

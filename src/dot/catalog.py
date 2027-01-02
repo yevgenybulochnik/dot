@@ -40,6 +40,7 @@ TOOL_FIELDS = {
     "with": list,
     "url": str,
     "setup": str,
+    "path": str,
     "elsewhere": list,
     "apt": str,
     "brew": str,
@@ -61,6 +62,7 @@ class Tool:
     version_regex: str
     lib: str | None  # a system library: looked up instead of a command
     only: str | None  # the one OS that needs it
+    path: Path | None  # git: where its checkout goes, if not in dot's own folder
     elsewhere: tuple[Path, ...]  # git: other folders where a checkout counts as installed
     repo: str  # "owner/name" on GitHub
     asset: str  # the release file to download: a pattern, with {os} and {arch}
@@ -252,6 +254,8 @@ def _tool_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
     yield from _skill_mistakes(where, method, _skills(entry))
     yield from _version_mistakes(where, name, entry)
     yield from _path_mistakes(where, entry.get("elsewhere", []), paths)
+    if "path" in entry:
+        yield from _checkout_mistakes(where, method, entry["path"], paths)
 
 
 def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
@@ -262,6 +266,17 @@ def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
             yield f"{where}: bin must be paths in the release, or a table of command = path"
         elif not _is_inside(path):
             yield _not_inside(where, "bin", path)
+
+
+def _checkout_mistakes(where: str, method: str, path: str, paths: Paths) -> Iterator[str]:
+    if method != "git":
+        yield f"{where} can't have path: only git tools can"
+    elif mistakes := [*_path_mistakes(where, [path], paths)]:
+        yield from mistakes
+    else:  # uninstalling deletes it, so it can't be a folder that other things are in too
+        folder, shared = paths.expand(path), (paths.home, paths.config, paths.tools, paths.state, paths.bin)
+        if any(other.is_relative_to(folder) for other in shared):
+            yield f"{where}: path must be a folder of its own, not {paths.tilde(folder)}"
 
 
 def _is_package(text: str) -> bool:
@@ -405,6 +420,7 @@ def _tool(name: str, entry: dict, paths: Paths) -> Tool:
         version_regex=entry.get("version_regex", VERSION),
         lib=entry.get("lib"),
         only=entry.get("only"),
+        path=paths.expand(entry["path"]) if "path" in entry else None,
         elsewhere=tuple(paths.expand(folder) for folder in entry.get("elsewhere", [])),
         repo=entry.get("repo", ""),
         asset=entry.get("asset", ""),
