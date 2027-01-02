@@ -314,7 +314,7 @@ def _plan_rollback(plan: ToolPlan, state: State, paths: Paths) -> None:
         raise DotError(problem)
     if tool.pin:
         raise DotError(f"dot.toml pins it to {tool.pin}: change the pin instead")
-    if tool.method == "git" and tool.url:
+    if tool.url:
         raise DotError(f"it follows {tool.url}, which has no versions to go back to")
     if not record.previous:
         raise DotError(f"dot has only had {record.version}: dot install {tool.name}@VERSION installs any version")

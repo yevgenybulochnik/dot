@@ -25,6 +25,17 @@ def _git(*args: str | Path, timeout: int = 60) -> str:
     return run(["git", *args], timeout=timeout, env=NO_PROMPT).strip()
 
 
+def newest_commit(url: str) -> str:
+    """On the branch the project shows first."""
+    if found := _git("ls-remote", url, "HEAD", timeout=net.TIMEOUT):
+        return found.split()[0]
+    raise DotError(f"{url} has no commits")
+
+
+def web_page(url: str) -> str | None:
+    return url.removesuffix(".git") if url.startswith("https://") else None
+
+
 def _url(tool: Tool) -> str:
     return tool.url or f"{net.GITHUB}/{tool.repo}.git"
 
@@ -45,9 +56,7 @@ class Git(Method):
     def fetch_latest(self, tool: Tool) -> str:
         if tool.repo:
             return net.latest_tag(tool.repo)
-        if found := _git("ls-remote", _url(tool), "HEAD", timeout=net.TIMEOUT):
-            return found.split()[0]
-        raise DotError(f"{_url(tool)} has no commits")
+        return newest_commit(tool.url)
 
     def fetch_versions(self, tool: Tool) -> list[tuple[str, str]]:
         if not tool.repo:
@@ -60,7 +69,7 @@ class Git(Method):
     def notes_url(self, tool: Tool, tag: str | None) -> str | None:
         if tool.repo:
             return net.release_page(tool.repo, tag)
-        return tool.url.removesuffix(".git") if tool.url.startswith("https://") else None
+        return web_page(tool.url)
 
     def find(self, tool: Tool, paths: Paths) -> Installed:
         there = [folder for folder in tool.elsewhere if folder.is_dir()]

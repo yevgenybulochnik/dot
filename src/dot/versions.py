@@ -23,7 +23,7 @@ def compare(tool: Tool, installed: str, latest: str) -> str:
     """same, upgrade, or differs when they can't be put in order (like "nightly")."""
     if installed == latest:
         return "same"
-    if tool.method == "git" and tool.url:  # commits have no order, but the branch moved on
+    if tool.url:  # commits have no order, but the branch moved on
         return "upgrade"
     try:
         return "upgrade" if Version(installed) < Version(latest) else "same"

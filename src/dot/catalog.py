@@ -76,7 +76,7 @@ class Tool:
     source: str  # download: the site dot gets it from
     package: str  # uv-tool: its name on PyPI
     with_packages: tuple[str, ...]  # uv-tool: others to install next to it
-    url: str  # git: the repository to clone, following its main branch; or repo, for its release tags
+    url: str  # git: the repository to clone, following its main branch; or repo, for its release tags. For uv-tool too
     setup: str  # git: a bash command run in the checkout after cloning it
     apt: str  # system: the package's name
     brew: str
@@ -220,6 +220,10 @@ def _tool_mistakes(name: str, entry: dict, paths: Paths) -> Iterator[str]:
         yield f"{where} needs a url or a repo (one of them)"
     if method == "git" and entry.get("url") and entry.get("pin"):
         yield f"{where} follows a url, so it can't have a pin (use repo to follow release tags)"
+    if method == "uv-tool":
+        yield from _uv_source_mistakes(where, entry)
+    if "url" in entry and method not in ("git", "uv-tool"):
+        yield f"{where} can't have a url: only git and uv-tool can"
     if method == "download" and entry.get("source") != "go":
         yield f'{where} needs a source dot knows: source = "go"'
     if entry.get("only", "linux") not in ("linux", "macos"):
@@ -266,6 +270,15 @@ def _bin_mistakes(where: str, method: str, bins: dict) -> Iterator[str]:
             yield f"{where}: bin must be paths in the release, or a table of command = path"
         elif not _is_inside(path):
             yield _not_inside(where, "bin", path)
+
+
+def _uv_source_mistakes(where: str, entry: dict) -> Iterator[str]:
+    if "repo" in entry:  # without this it would be the package on PyPI that happens to have the same name
+        yield f"{where} can't have a repo: uv-tool takes the url of a git repository"
+    if "url" in entry and not re.match(r"(https?|ssh|file)://.", entry["url"]):
+        yield f"{where}: url must start with https:// or ssh://"
+    if "url" in entry and entry.get("pin"):
+        yield f"{where} follows a url, so it can't have a pin"
 
 
 def _checkout_mistakes(where: str, method: str, path: str, paths: Paths) -> Iterator[str]:
