@@ -196,6 +196,7 @@ NVM = '[tool.nvm]\nmethod = "git"\nrepo = "me/nvm"\nsetup = \'echo "$PWD" > set-
 
 UV = """#!/bin/sh
 # Stands in for uv: a file per tool in ~/uv-tools, holding its version, and in ~/uv-with for its extra packages.
+# The files of the ones from a git repository are in ~/uv-files.
 tools=$HOME/uv-tools with=$HOME/uv-with bin=$HOME/.local/bin
 mkdir -p "$tools" "$with" "$bin"
 echo "$*" >> "$HOME/uv-log"
@@ -207,21 +208,32 @@ list)
         [ "$3" = --show-with ] && [ -s "$with/$name" ] && more=" [with: $(cat "$with/$name")]"
         echo "$name v$(cat "$f")$more" && echo "- command"
     done ;;
-dir) echo "$bin" ;;
+dir) [ "$3" = --bin ] && echo "$bin" || echo "$HOME/uv-files" ;;
 install)
-    packages= last=
+    packages= last= url=
     for arg; do
         [ "$last" = --with ] && packages="$packages${packages:+, }$(echo "$arg" | sed 's/,/, /g')"
         last=$arg
     done
     case "$last" in
+    *" @ git+"*)
+        name=${last%% @ *} from=${last#* @ git+} version=0.1.0
+        name=${name%%[*} url=${from%@*} ;;
     *==*) name=${last%%==*} version=${last#*==} ;;
     *@latest) name=${last%@latest} version=1.5 ;;
     esac
     [ "$version" = 99 ] && echo "error: there is no version of $name==99" >&2 && exit 1
+    rm -rf "$HOME/uv-files/$name"
+    if [ "$url" ]; then
+        files=$HOME/uv-files/$name/lib/python3.14/site-packages
+        git clone --quiet "$url" "$files" && git -C "$files" checkout --quiet "${from##*@}" || exit 1
+        mkdir "$files/$name-$version.dist-info"
+        printf '{"url": "%s", "vcs_info": {"commit_id": "%s"}}' "$url" "$(git -C "$files" rev-parse HEAD)" \\
+            > "$files/$name-$version.dist-info/direct_url.json"
+    fi
     echo "$version" > "$tools/$name" && echo "$packages" | grep . > "$with/$name"
     printf '#!/bin/sh\\necho %s %s\\n' "$name" "$version" > "$bin/$name" && chmod +x "$bin/$name" ;;
-uninstall) rm "$tools/$3" "$bin/$3" ;;
+uninstall) rm -r "$tools/$3" "$bin/$3" && rm -rf "$HOME/uv-files/$3" ;;
 esac
 exit 0
 """

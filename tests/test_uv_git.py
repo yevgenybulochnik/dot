@@ -1,0 +1,70 @@
+"""Python tools that uv installs straight from a git repository."""
+
+import subprocess
+
+import pytest
+from fake_github import row
+
+
+@pytest.fixture
+def url(github) -> str:
+    return f"{github.url}/me/nvm.git"
+
+
+@pytest.fixture
+def lint(uv, repo, url) -> str:
+    """A tool whose repository has commits, and releases that don't matter."""
+    return f'[tool.lint]\nmethod = "uv-tool"\npackage = "lint[fast]"\nurl = "{url}"\n'
+
+
+def by_hand(home, *args: str) -> None:
+    subprocess.run([home / "fake/uv", "tool", "install", "--quiet", *args], check=True)
+
+
+def test_it_follows_the_repository(uv, home, repo, url, lint):
+    uv.toml(lint)
+    first = repo.git("rev-parse", "HEAD")[:7]
+    assert "✗ missing" in row(uv, "lint")
+    assert f"lint {first}  uv tool install 'lint[fast] @ git+{url}@{first}'" in uv("install", "lint", "--yes")
+    assert f"{first}    {first}  ✓ latest" in row(uv, "lint")
+    later = repo.commit("later")
+    assert f"{first}    {later}  ↑ upgrade" in row(uv, "lint", "--refresh")
+    uv.toml(lint + 'with = ["plug"]\n')  # doesn't upgrade it too
+    assert f"lint {first}  uv tool install --with plug 'lint[fast] @ git+{url}@{first}'" in uv("sync", "--yes")
+    assert f"lint {first} -> {later}  uv tool install --with plug" in uv("upgrade", "lint", "--yes")
+    assert f"{later}    {later}  ✓ latest" in row(uv, "lint")
+    assert "uv tool uninstall lint" in uv("uninstall", "lint", "--yes")
+    assert "✗ missing" in row(uv, "lint") and not (home / ".local/bin/lint").exists()
+
+
+def test_it_has_no_versions_to_choose_from(uv, repo, url, lint):
+    uv.toml(lint)
+    uv("install", "lint", "--yes")
+    repo.commit("later")
+    uv("upgrade", "lint", "--yes")
+    for command in (("install", "lint@1.0", "--yes"), ("versions", "lint")):
+        assert f"follows {url}, which has no versions to choose from" in uv(*command, code=1)
+    assert f"it follows {url}, which has no versions to go back to" in uv("rollback", "lint", "--yes", code=1)
+
+
+def test_a_copy_uv_already_has(uv, home, repo, url, lint):
+    uv.toml(lint)
+    commit = repo.git("rev-parse", "HEAD")[:7]
+    by_hand(home, "lint==1.2")
+    note = f"uv has it, but not from {url}: dot install lint changes that"
+    assert note in row(uv, "lint")
+    assert f"install  lint {commit}  uv tool install" in uv("install", "lint", "--yes")
+    assert f"{commit}    {commit}  ✓ latest" in row(uv, "lint")
+
+    uv("uninstall", "lint", "--yes")
+    by_hand(home, f"lint @ git+{url}@{commit}")
+    assert f"uv already has {commit}, and dot will manage it from now on" in uv("install", "lint")
+
+
+def test_a_copy_that_was_replaced_by_hand(uv, home, repo, lint):
+    uv.toml(lint)
+    uv("install", "lint", "--yes")
+    by_hand(home, "lint==1.2")
+    assert "1.2 " in row(uv, "lint") and "↑ upgrade" in row(uv, "lint")
+    uv("upgrade", "lint", "--yes")
+    assert "✓ latest" in row(uv, "lint")

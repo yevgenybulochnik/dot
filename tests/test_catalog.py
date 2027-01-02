@@ -84,6 +84,13 @@ def test_needed_tools_come_after_what_they_require(load):
         ('[tool.a]\nmethod = "git"\nurl = "a"\nman = ["a.1"]\n', "tool a can't have man: only releases can"),
         ('[tool.a]\nmethod = "git"\nurl = "a"\nwith = ["b"]\n', "tool a can't have with: only uv-tool can"),
         ('[tool.a]\nmethod = "uv-tool"\npath = "~/a"\n', "tool a can't have path: only git tools can"),
+        ('[tool.a]\nmethod = "uv-tool"\nurl = "git@github.com:a/a.git"\n', "url must start with https:// or ssh://"),
+        ('[tool.a]\nmethod = "uv-tool"\nurl = "https://a/a"\npin = "1"\n', "follows a url, so it can't have a pin"),
+        (
+            '[tool.a]\nmethod = "uv-tool"\nrepo = "a/a"\n',
+            "tool a can't have a repo: uv-tool takes the url of a git repo",
+        ),
+        ('[tool.a]\nmethod = "system"\nurl = "https://a/a"\n', "tool a can't have a url: only git and uv-tool can"),
         ('[tool.a]\nmethod = "git"\nurl = "a"\npath = "a"\n', 'tool a: "a" must start with ~/'),
         ('[tool.a]\nmethod = "git"\nurl = "a"\npath = ""\n', 'tool a: "" must start with ~/'),
         ('[tool.a]\nmethod = "git"\nurl = "a"\npath = "~/.local/"\n', "path must be a folder of its own, not ~/.local"),
