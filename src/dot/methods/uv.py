@@ -119,7 +119,7 @@ class UvTool(Method):
         raise DotError(f"uv tool list doesn't have {tool.package} after installing it")
 
     def record(self, tool: Tool, version: str) -> ToolRecord:
-        return ToolRecord(tool.method, version, package=_name(tool.package))
+        return ToolRecord(tool.method, version, package=_name(tool.package), url=tool.url)
 
     def removal(self, name: str, record: ToolRecord, paths: Paths) -> str:
         return f"uv tool uninstall {record.package}"

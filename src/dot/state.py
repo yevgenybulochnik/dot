@@ -33,6 +33,7 @@ class ToolRecord:
     version: str
     links: list[Record] = field(default_factory=list)
     package: str = ""  # uv tools: the name uv knows it by
+    url: str = ""  # uv tools: the git repository it came from, if not from PyPI
     previous: str = ""  # the version before this one, for dot rollback
     folder: Path | None = None  # where its files are, if not in dot's own folder
 
@@ -81,6 +82,7 @@ def load_state(paths: Paths) -> State:
                     tool["version"],
                     [_record(r) for r in tool["links"]],
                     tool.get("package", ""),
+                    tool.get("url", ""),
                     tool.get("previous", ""),
                     Path(tool["folder"]) if "folder" in tool else None,
                 )
@@ -111,7 +113,7 @@ def save_state(state: State, paths: Paths) -> None:
         "configs": {name: {"links": links(records)} for name, records in state.configs.items()},
         "tools": {
             name: {"method": tool.method, "version": tool.version, "links": links(tool.links)}
-            | {key: str(value) for key in ("package", "previous", "folder") if (value := getattr(tool, key))}
+            | {key: str(value) for key in ("package", "url", "previous", "folder") if (value := getattr(tool, key))}
             for name, tool in state.tools.items()
         },
     }

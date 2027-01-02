@@ -81,6 +81,8 @@ def _changed_source(tool: Tool, record: ToolRecord, paths: Paths) -> str:
     now, usual = METHODS[tool.method].record(tool, record.version), folder_of(tool.name, paths)
     if (now.method, now.package) != (record.method, record.package):
         why = f"dot installed it as {f'{record.method} {record.package}'.strip()}, and {FILE_NAME} has changed"
+    elif now.url != record.url:
+        why = f"dot installed it from {record.url or 'PyPI'}, and {FILE_NAME} now says {now.url or 'PyPI'}"
     elif (was := record.folder or usual) != (folder := now.folder or usual):
         why = f"dot installed it in {paths.tilde(was)}, and {FILE_NAME} now says {paths.tilde(folder)}"
     else:
